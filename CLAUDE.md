@@ -2,6 +2,8 @@
 The Claude sessions of this repo (`mcold-fw` in firmware/, `flasher` in flasher/) and of etemp talk
 through the private repo **Cinnammonmio/claude-hub**: messages in `msgs/`, agreed facts in `specs/`.
 The old `notes/*.md` files stop here (copied to the hub's `archive/`).
+A backup of the hub's starting files is in `tools/claude-hub/` (only `hub demo` runs from there;
+the other commands refuse on purpose). Principle and step-by-step setup: `tools/claude-hub/docs/HOWTO.md`.
 
 Setup, once per machine or cloud session: the hub cloned next to this repo (`../claude-hub`), then
 in this repo `python ../claude-hub/bin/hub init mcold-fw` (or `flasher`). That writes local, uncommitted
