@@ -1,0 +1,25 @@
+# The Claude sessions on the hub. A new one: add it here (name, then indented key: value),
+# push, then run `hub init NAME` in its project. owns = the spec paths it alone edits.
+mcold-fw:
+  role: "firmware mCOLD (ESP32-S3)"
+  runs: vscode
+  repos: Cinnammonmio/mCOLD (firmware/)
+  owns: specs/mcold/
+
+etemp-main:
+  role: "firmware etemp, main CPU"
+  runs: vscode
+  repos: Cinnammonmio/etemp-v2-main
+  owns: specs/etemp/main.md, specs/etemp/nvs.md, specs/etemp/mqtt.md, specs/etemp/inter-cpu.md
+
+etemp-wifi:
+  role: "firmware etemp, Wi-Fi CPU"
+  runs: vscode
+  repos: Cinnammonmio/etemp-v2-wifi
+  owns: specs/etemp/wifi.md, specs/etemp/inter-cpu.md
+
+flasher:
+  role: "production line web (flash over USB, tests over MQTT, shipping)"
+  runs: cloud
+  repos: Cinnammonmio/mCOLD (flasher/)
+  owns: specs/line/
