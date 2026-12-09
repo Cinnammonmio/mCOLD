@@ -116,6 +116,24 @@ def test_publish_spec_owner_only(net):
     assert r.returncode == 1 and "spec-change message" in r.stderr
 
 
+def test_publish_in_a_shared_clone(net):
+    """mCOLD and etemp share one hub folder: each publishes its own specs; the other's pending edits stay."""
+    hub(net["B"], "--as", "flasher", "inbox")
+    e = net["A"] / "specs" / "etemp" / "main.md"
+    e.write_text(e.read_text(encoding="utf-8") + "\netemp draft, not ready\n", encoding="utf-8")
+    m = net["A"] / "specs" / "mcold" / "console.md"
+    m.write_text(m.read_text(encoding="utf-8") + "\n| confirmed | yes |\n", encoding="utf-8")
+    out = hub(net["A"], "--as", "mcold-fw", "publish", "console confirmed")
+    assert "left as they are" in out and "specs/etemp/main.md" in out
+    pending = sh("git", "status", "--porcelain", cwd=net["A"]).stdout
+    assert "specs/etemp/main.md" in pending and "console.md" not in pending   # etemp's edit still pending
+    got = hub(net["B"], "--as", "flasher", "inbox")
+    assert "confirmed | yes" in got and "etemp draft" not in got
+    out = hub(net["A"], "--as", "etemp-main", "publish", "main draft")      # then etemp publishes its own
+    assert "left as they are" not in out
+    assert "etemp draft" in hub(net["B"], "--as", "flasher", "inbox")
+
+
 def test_wait_wakes_on_new_message(net):
     hub(net["A"], "--as", "flasher", "inbox")
     t0 = time.time()

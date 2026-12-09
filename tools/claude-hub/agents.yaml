@@ -7,16 +7,16 @@ mcold-fw:
   owns: specs/mcold/
 
 etemp-main:
-  role: "firmware etemp, main CPU"
+  role: "firmware etemp v2 + e-temp v3, main CPU (one codebase, a build target per board)"
   runs: vscode
   repos: Cinnammonmio/etemp-v2-main
-  owns: specs/etemp/main.md, specs/etemp/nvs.md, specs/etemp/mqtt.md, specs/etemp/inter-cpu.md
+  owns: specs/etemp/main.md, specs/etemp/nvs.md, specs/etemp/mqtt.md, specs/etemp/inter-cpu.md, specs/etemp-v3/README.md, specs/etemp-v3/main.md, specs/etemp-v3/pinout.md
 
 etemp-wifi:
-  role: "firmware etemp, Wi-Fi CPU"
+  role: "firmware etemp v2 + e-temp v3, Wi-Fi CPU (one codebase, a build target per board)"
   runs: vscode
   repos: Cinnammonmio/etemp-v2-wifi
-  owns: specs/etemp/wifi.md, specs/etemp/inter-cpu.md
+  owns: specs/etemp/wifi.md, specs/etemp/inter-cpu.md, specs/etemp-v3/wifi.md, specs/etemp-v3/pinout.md
 
 flasher:
   role: "production line web (flash over USB, tests over MQTT, shipping)"
