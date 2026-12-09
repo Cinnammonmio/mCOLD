@@ -12,7 +12,12 @@
 
 ต้องมี: git ที่ login GitHub บัญชีที่เข้า repo นี้ได้ (repo เป็น private) และ Python 3.9 ขึ้นไป
 
-## Claude บน cloud (claude.ai/code)
+## หน้าต่าง hub บน cloud (ตัวกลางที่คุณคุยด้วย)
+สร้าง session ใหม่ที่ claude.ai/code เลือก repo `Cinnammonmio/claude-hub` เป็น repo หลัก แล้วพิมพ์ "เช็ค hub"
+ไม่ต้อง init: repo นี้มี `.claude/settings.json` และ `CLAUDE.md` ที่ทำให้ session นั้นเป็น `hub` เอง
+ถ้าจะให้แก้เว็บสายผลิตด้วย บอกให้เพิ่ม repo `Cinnammonmio/mCOLD`
+
+## Claude บน cloud ตัวอื่น (claude.ai/code)
 session บน cloud ต้องมี repo claude-hub ด้วย (เครื่อง cloud ถูกรีเซ็ต จึงต้องทำทุก session ใหม่):
 เลือก repo `Cinnammonmio/claude-hub` เพิ่มตอนสร้าง session หรือบอก Claude ว่า
 "เพิ่ม repo Cinnammonmio/claude-hub (push) แล้ว clone ไว้ข้าง ๆ แล้วรัน hub init <ชื่อ>"

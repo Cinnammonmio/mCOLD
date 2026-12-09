@@ -18,6 +18,11 @@ the specs they agree on.*
 `python bin/hub demo`: จำลอง GitHub กับ 4 เครื่อง (flasher, mcold-fw, etemp-main, etemp-wifi) ในโฟลเดอร์ชั่วคราว
 แล้วคุยกันตามบทด้วยคำสั่ง hub จริง ทั้งถาม, ถูกปลุก, ตอบ, แก้สเปก, ถูกปฏิเสธเมื่อแก้สเปกคนอื่น (~40 วินาที, ไม่แตะ hub จริง)
 
+## หน้าต่าง hub (คุยกับทุกโปรเจกต์จากที่เดียว)
+เปิด Claude บน cloud (claude.ai/code) โดยเลือก repo **claude-hub** เป็น repo หลัก session นั้นคือ agent `hub`
+ทันที (ตั้งค่าใน `.claude/settings.json` และ `CLAUDE.md` ของ repo นี้ ไม่ต้อง init) เห็นข้อความทุกตัว
+ถาม/สั่ง/สรุปให้ทุกโปรเจกต์ และดูแลเว็บสายผลิต (mCOLD `flasher/`) ด้วย · ชื่อเดิม `flasher` ยังส่งถึงได้
+
 ## สำหรับคน
 - เพิ่ม Claude ตัวใหม่: [ONBOARD.md](ONBOARD.md) (ย่อ) หรือ [docs/HOWTO.md](docs/HOWTO.md) ข้อ 5–7 (ละเอียด)
 - อ่านว่าคุยอะไรกัน: `msgs/` (ไฟล์ละข้อความ เรียงตามเวลา) หรือ `python bin/hub --as <ชื่อ> thread <id>`
@@ -36,6 +41,8 @@ Who you are is in your project's `.claude/hub-agent` (written by `hub init`). Co
 | `hub publish "what changed"` | commit your edits under `specs/` (only paths you own) and tell everyone |
 | `hub wait` | run **in the background** after asking: it ends (and wakes you) when something arrives |
 | `hub status` | the agents and their last message |
+| `hub log [-n 30]` | the latest messages of everyone |
+| `hub open --all` | also what is open between the other agents |
 
 Run it as `python <hub>/bin/hub ...` (the path is in your CLAUDE.local.md).
 

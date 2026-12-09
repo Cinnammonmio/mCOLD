@@ -3,7 +3,8 @@
 
     hub send --to mcold-fw --type question "text"     (or --file msg.md, or - for stdin)
     hub inbox [--peek] [--hook]                      new messages for me + spec changes since last time
-    hub open                                         questions waiting on me / waiting on others
+    hub open [--all]                                 questions waiting on me / waiting on others
+    hub log [-n 30]                                  the latest messages of everyone
     hub thread ID                                    a conversation
     hub publish "what changed"                       commit my edits under specs/ and tell everyone
     hub wait [--timeout 1800] [--interval 15]        exit when something new for me arrives
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
 import os
 import random
@@ -132,6 +134,7 @@ def commit_push(paths: list[str], message: str, me: str) -> None:
 
 
 # ---- agents --------------------------------------------------------------------------------
+@functools.lru_cache(maxsize=None)
 def agents() -> dict[str, dict]:
     """agents.yaml, the simple form only: `name:` then indented `key: value` (lists comma separated)."""
     out: dict[str, dict] = {}
@@ -148,8 +151,28 @@ def agents() -> dict[str, dict]:
         elif cur is not None and ":" in line:
             k, v = line.strip().split(":", 1)
             v = v.strip().strip('"')
-            cur[k.strip()] = [x.strip() for x in v.split(",") if x.strip()] if k.strip() in ("repos", "owns") else v
+            cur[k.strip()] = [x.strip() for x in v.split(",") if x.strip()] if k.strip() in ("repos", "owns", "aliases") else v
     return out
+
+
+def canonical(name: str) -> str:
+    """An old name (aliases: in agents.yaml) stands for the agent that took it over."""
+    for k, v in agents().items():
+        if name in v.get("aliases", []):
+            return k
+    return name
+
+
+def names(me: str) -> set[str]:
+    return {me, *agents().get(me, {}).get("aliases", [])}
+
+
+def known_names() -> set[str]:
+    return {n for k in agents() for n in names(k)}
+
+
+def watches_all(me: str) -> bool:
+    return agents().get(me, {}).get("watch") == "all"
 
 
 def whoami(arg: str | None) -> str:
@@ -162,7 +185,7 @@ def whoami(arg: str | None) -> str:
                 break
     if not me:
         raise HubError("who are you? use --as AGENT, or run `hub init AGENT` in your project")
-    return me
+    return canonical(me)
 
 
 # ---- messages ------------------------------------------------------------------------------
@@ -184,12 +207,30 @@ def parse(path: Path) -> dict | None:
 
 
 def messages() -> list[dict]:
+    """All messages, oldest first, by the time their commit was made (git keeps the time zone, so
+    machines in different zones sort right; ids made before 2026-12-09 were in local time)."""
+    added: dict[str, int] = {}
+    cur = 0
+    for line in git("log", "--format=@%ct", "--name-only", "--diff-filter=A", "--", "msgs/",
+                    check=False).splitlines():
+        if line.startswith("@"):
+            cur = int(line[1:])
+        elif line.strip():
+            added.setdefault(line.strip(), cur)
     out = [m for p in (HUB / "msgs").rglob("*.md") if (m := parse(p))]
-    return sorted(out, key=lambda m: m["id"])
+    late = int(time.time()) + 1                      # not committed yet: newest
+    return sorted(out, key=lambda m: (added.get(m["path"], late), m["id"]))
+
+
+def to_me(m: dict, me: str) -> bool:
+    """Addressed to me (by name, an old name of mine, or all), not sent by me."""
+    mine = names(me)
+    return m.get("from") not in mine and (bool(mine & set(m["to"])) or "all" in m["to"])
 
 
 def for_me(m: dict, me: str) -> bool:
-    return m.get("from") != me and (me in m["to"] or "all" in m["to"])
+    """What my inbox shows: what is addressed to me, or everything others send when I watch all."""
+    return to_me(m, me) or (watches_all(me) and m.get("from") not in names(me))
 
 
 def show(m: dict, full: bool = True) -> str:
@@ -244,10 +285,10 @@ def cmd_send(a) -> None:
     if a.type not in TYPES:
         raise HubError(f"--type is one of {', '.join(TYPES)}")
     to = [x.strip() for x in a.to.split(",") if x.strip()]
-    known = agents()
+    known = known_names()
     unknown = [x for x in to if x != "all" and known and x not in known]
     if unknown:
-        raise HubError(f"unknown agent {', '.join(unknown)} (agents.yaml: {', '.join(known)})")
+        raise HubError(f"unknown agent {', '.join(unknown)} (agents.yaml: {', '.join(agents())})")
     body = Path(a.file).read_text(encoding="utf-8") if a.file else (sys.stdin.read() if a.text == "-" else a.text)
     if not (body or "").strip():
         raise HubError("empty message")
@@ -307,7 +348,7 @@ def cmd_inbox(a) -> None:
     new = [m for m in msgs if for_me(m, me) and m["id"] not in seen]
     specs = spec_changes(me, st.get("spec_commit"))
     done = answered(msgs)
-    waiting = [m for m in msgs if m.get("type") in ("question", "request") and for_me(m, me) and m["id"] not in done]
+    waiting = [m for m in msgs if m.get("type") in ("question", "request") and to_me(m, me) and m["id"] not in done]
     if a.hook and not new and not specs:
         if waiting and a.start:
             print(f"[claude-hub] {len(waiting)} question(s)/request(s) to {me} still unanswered: run `hub open`.")
@@ -332,8 +373,9 @@ def cmd_open(a) -> None:
     msgs = messages()
     done = answered(msgs)
     asks = [m for m in msgs if m.get("type") in ("question", "request") and m["id"] not in done]
-    mine = [m for m in asks if for_me(m, me)]
-    theirs = [m for m in asks if m.get("from") == me]
+    mine = [m for m in asks if to_me(m, me)]
+    theirs = [m for m in asks if m.get("from") in names(me)]
+    rest = [m for m in asks if m not in mine and m not in theirs] if (a.all or watches_all(me)) else []
     print("waiting on you:" if mine else "nothing waiting on you")
     for m in mine:
         print(show(m))
@@ -341,6 +383,21 @@ def cmd_open(a) -> None:
         print("\nyou asked, no answer yet:")
         for m in theirs:
             print(show(m, full=False))
+    if rest:
+        print("\nopen between the others:")
+        for m in rest:
+            print(show(m, full=False))
+
+
+def cmd_log(a) -> None:
+    """The latest messages of everyone, one line each."""
+    need_real_hub()
+    quiet_sync()
+    done = answered(messages())
+    for m in messages()[-a.n:]:
+        first = (m["body"].splitlines() or [""])[0][:100]
+        flag = " (open)" if m.get("type") in ("question", "request") and m["id"] not in done else ""
+        print(f"{m.get('at', '')[:16]}  {m.get('from')} → {', '.join(m['to'])}  {m.get('type')}{flag}  #{m['id']}\n    {first}")
 
 
 def cmd_thread(a) -> None:
@@ -394,7 +451,7 @@ def cmd_status(a) -> None:
     quiet_sync()
     msgs = messages()
     for name, ag in agents().items():
-        last = next((m for m in reversed(msgs) if m.get("from") == name), None)
+        last = next((m for m in reversed(msgs) if m.get("from") in names(name)), None)
         print(f"{name:12} {ag.get('runs', ''):7} {ag.get('role', '')}"
               + (f"\n{'':21}last: {last.get('at', last['id'])} {last.get('type')}" if last else ""))
 
@@ -407,6 +464,9 @@ def cmd_init(a) -> None:
         raise HubError(f"{me} is not in agents.yaml ({', '.join(known)}): add it there first")
     proj = Path(a.project or os.getcwd()).resolve()
     if proj == HUB or HUB in proj.parents:
+        if agents().get(me, {}).get("watch") == "all":
+            raise HubError(f"{me} needs no init: a Claude session opened on the hub repo itself is the hub window "
+                           "(.claude/settings.json and CLAUDE.md in the hub do it)")
         raise HubError("run init in your project's folder (e.g. C:\\mCOLD), not in the hub")
     cl = proj / ".claude"
     cl.mkdir(exist_ok=True)
@@ -474,7 +534,10 @@ def main(argv=None) -> int:
     p.add_argument("--peek", action="store_true", help="do not mark as read")
     p.add_argument("--hook", action="store_true", help="for a Claude Code hook: quiet when nothing is new")
     p.add_argument("--start", action="store_true", help="session start: also remind of unanswered questions")
-    sp.add_parser("open")
+    p = sp.add_parser("open")
+    p.add_argument("--all", action="store_true", help="also questions open between other agents")
+    p = sp.add_parser("log", help="the latest messages of everyone")
+    p.add_argument("-n", type=int, default=30)
     p = sp.add_parser("thread")
     p.add_argument("id")
     p = sp.add_parser("wait")
@@ -493,7 +556,7 @@ def main(argv=None) -> int:
         a.as_ = None
     try:
         {"send": cmd_send, "publish": cmd_publish, "inbox": cmd_inbox, "open": cmd_open, "thread": cmd_thread,
-         "wait": cmd_wait, "status": cmd_status, "init": cmd_init, "demo": cmd_demo}[a.cmd](a)
+         "wait": cmd_wait, "status": cmd_status, "init": cmd_init, "demo": cmd_demo, "log": cmd_log}[a.cmd](a)
     except HubError as e:
         if getattr(a, "hook", False):
             return 0                      # a hook never blocks the prompt

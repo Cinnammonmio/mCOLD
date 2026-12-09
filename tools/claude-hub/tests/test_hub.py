@@ -143,7 +143,7 @@ def test_wait_wakes_on_new_message(net):
     assert p.poll() is None                                             # nothing yet: still waiting
     hub(net["B"], "--as", "mcold-fw", "send", "--to", "flasher", "--type", "answer", "--re", "x", "here")
     out, _ = p.communicate(timeout=20)
-    assert "new for flasher" in out and "answer from mcold-fw" in out
+    assert "new for hub" in out and "answer from mcold-fw" in out          # flasher is hub's old name
     assert time.time() - t0 < 15
     hub(net["A"], "--as", "flasher", "inbox")
     assert "nothing new" in hub(net["A"], "--as", "flasher", "wait", "--interval", "0.2", "--timeout", "1")
@@ -214,8 +214,10 @@ def test_agents_yaml_parses():
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     ag = mod.agents()
-    assert set(ag) >= {"mcold-fw", "etemp-main", "etemp-wifi", "flasher"}
-    assert ag["flasher"]["owns"] == ["specs/line/"] and ag["mcold-fw"]["runs"] == "vscode"
+    assert set(ag) >= {"mcold-fw", "etemp-main", "etemp-wifi", "hub"}
+    assert ag["hub"]["owns"] == ["specs/line/"] and ag["mcold-fw"]["runs"] == "vscode"
+    assert ag["hub"]["aliases"] == ["flasher"] and ag["hub"]["watch"] == "all"
+    assert mod.canonical("flasher") == "hub" and "flasher" in mod.known_names()
     assert "specs/etemp/inter-cpu.md" in ag["etemp-wifi"]["owns"]
 
 
@@ -230,3 +232,32 @@ def test_demo_runs():
     assert "spec change by mcold-fw" in out and "+| `factory on`" in out
     assert "not yours" in out and "spec-change from etemp-wifi" in out
     assert "etemp-main" in out.split("hub status")[-1] and "เดโมจบ: ทุกขั้นผ่าน" in out
+
+
+def test_hub_window_sees_everything_and_its_old_name(net):
+    """hub (watch: all) sees talk between others; a message to `flasher` reaches it; open/log show it all."""
+    hub(net["A"], "--as", "hub", "inbox")
+    q = hub(net["B"], "--as", "mcold-fw", "send", "--to", "etemp-main", "--type", "question", "pins?").split("#")[1].strip()
+    hub(net["B"], "--as", "etemp-wifi", "send", "--to", "flasher", "--type", "question", "old name?")
+    got = hub(net["A"], "--as", "hub", "inbox")
+    assert "pins?" in got and "old name?" in got
+    assert "pins?" not in hub(net["A"], "--as", "etemp-wifi", "inbox")      # others see only their own
+    op = hub(net["A"], "--as", "hub", "open")
+    waiting, rest = op.split("open between the others:")
+    assert "old name?" in waiting and q in rest                           # not counted as waiting on hub
+    assert "between the others" not in hub(net["A"], "--as", "etemp-wifi", "open")
+    assert "between the others" in hub(net["A"], "--as", "etemp-wifi", "open", "--all")
+    lg = hub(net["A"], "--as", "hub", "log", "-n", "2")
+    assert "mcold-fw → etemp-main" in lg and "(open)" in lg and "etemp-wifi → flasher" in lg
+    assert "hub" in hub(net["A"], "status").split("etemp-wifi")[-1]
+
+
+def test_hub_window_hook_and_no_init(net):
+    """A session opened on the hub repo: its committed hook shows hub's messages; init is not needed there."""
+    hub(net["B"], "--as", "mcold-fw", "send", "--to", "all", "hello hub window")
+    cmd = json.loads((net["A"] / ".claude" / "settings.json").read_text())["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    out = subprocess.run(cmd, shell=True, cwd=net["A"], capture_output=True, text=True, encoding="utf-8",
+                         env={**__import__("os").environ, "CLAUDE_PROJECT_DIR": str(net["A"])}).stdout
+    assert "You are `hub`" in out and "hello hub window" in out
+    r = run(net["A"], "init", "hub", "--project", str(net["A"]))
+    assert r.returncode == 1 and "needs no init" in r.stderr

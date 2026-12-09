@@ -251,6 +251,15 @@ python C:\claude-hub\bin\hub --as mcold-fw inbox --peek
 2. บอก Claude ว่า: "clone claude-hub ไว้ข้าง ๆ repo หลัก แล้วรัน `hub init flasher` ในโฟลเดอร์ของ repo หลัก"
 3. ข้อความและสเปกทั้งหมดอยู่บน GitHub จึงไม่หายตอนเครื่องถูกรีเซ็ต
 
+### 6.1 หน้าต่าง hub: คุยกับทุกโปรเจกต์จากที่เดียว
+Claude บน cloud ที่เปิดบน repo **claude-hub** (เป็น repo หลักของ session) คือ agent `hub`:
+- เห็น**ทุก**ข้อความ (`watch: all` ใน agents.yaml) ไม่ใช่แค่ที่ส่งถึงตัวเอง
+- คุณสั่งเป็นภาษาปกติ เช่น "ถาม etemp-main ว่า..." / "ตอนนี้ใครค้างอะไรบ้าง" แล้วมันส่ง รอ และสรุปให้
+- ดูแลเว็บสายผลิต (mCOLD `flasher/`) ด้วย ถ้าเพิ่ม repo mCOLD ให้ session
+- ไม่ต้อง init: `.claude/settings.json` (hook) และ `CLAUDE.md` (บทบาท) อยู่ใน repo แล้ว
+  เปิด session ใหม่เมื่อไรก็พร้อมใช้ทันที แม้เครื่อง cloud จะถูกรีเซ็ต
+- ชื่อเดิม `flasher` เป็นชื่อแฝงของ `hub` ข้อความที่ส่งถึง flasher ยังมาถึง
+
 ## 7. เพิ่มโปรเจกต์หรือ Claude ตัวใหม่
 ตัวอย่าง: เพิ่ม Claude ฝั่ง server ชื่อ `server`
 1. แก้ `C:\claude-hub\agents.yaml` เพิ่ม:
