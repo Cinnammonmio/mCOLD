@@ -1,10 +1,10 @@
 ---
 name: BLE-Protocol
 lang: th
-version: 0.5
+version: 0.6
 status: draft
-date: 2026-10-12
-firmware: 0.7.0-dev.52
+date: 2026-12-16
+firmware: 0.7.0-dev.70
 ---
 
 # mCOLD BLE Protocol (สำหรับทีมแอป)
@@ -12,6 +12,16 @@ firmware: 0.7.0-dev.52
 **สถานะ: เสนอ (protocol 1) ปรับปรุง 7 ต.ค. 2026** เขียนโดยฝั่ง firmware ให้ทีมแอปรับหรือขอแก้ ยังไม่ถือว่าสุดท้ายจนกว่าทีมแอปจะรับ โดยเฉพาะ UUID ที่จะตรึงเมื่อแอปทำตามแล้ว
 
 เอกสารนี้สำหรับทีมแอป ส่วนที่กล่องคุยกับ server ผ่าน MQTT อยู่ใน [`../server/`](../server/README.md) JSON คำขอและคำตอบชุดเดียวกันใช้ได้กับทุกช่องทาง ตอนนี้ใช้ทาง BLE และ USB serial (คำสั่ง `rpc` ใน console สำหรับทดสอบ) ภายหลังจะเพิ่มช่องทางอื่นโดยไม่ต้องเปลี่ยนรูปแบบ
+
+## ใหม่ใน 0.6 (16 ธ.ค. 2026, firmware 0.7.0-dev.70)
+
+**กล่องที่ไม่มี Wi-Fi ส่ง trip ที่ค้างให้แอปทาง BLE ได้เอง พร้อมบอกความคืบหน้า** (รายละเอียดในข้อ 7)
+
+- หลัง AUTH ถ้ากล่องไม่ได้ต่อ Wi-Fi และมี trip ที่ยังไม่ถึง server กล่องส่ง event **`TRIPS_PENDING`** บอกว่ามีกี่ trip กี่แถว
+- แอปสั่ง **`SEND_TRIPS`** แล้วกล่องส่งแถวมาเองทาง EVENT เป็น event **`SEND`** ครั้งละไม่เกิน 16 แถว ทุก event มี `done`, `total` และ `pct` เอาไปแสดงแถบความคืบหน้าได้ทันที
+- **`SEND_TRIPS_CANCEL`** หยุดกลางทาง
+- `READ_LOG_CHUNK` ยังใช้ได้เหมือนเดิม แต่ทางใหม่ไม่ต้องขอทีละก้อน (วัดกับกล่องจริง 580 แถวใช้ 1 วินาที)
+- error ใหม่ `BUSY`
 
 ## สิ่งที่เปลี่ยนจากเอกสารรอบแรก (0.1)
 
@@ -54,7 +64,7 @@ firmware: 0.7.0-dev.52
 - **INFO** คือผลของ `GET_INFO` (ข้อ 4) แอปเช็กเวอร์ชัน protocol ได้ก่อนส่งอะไร
 - **STATUS** คือผลของ `GET_STATUS` แจ้ง (notify) เมื่อสถานะ trip หรือ alarm เปลี่ยน และหลังบันทึกแต่ละครั้ง
 - **COMMAND** รับคำขอ **RESPONSE** ส่งคำตอบกลับ
-- **EVENT** แจ้งเหตุการณ์ของ trip และ alarm: `{"ev":"ALARM_RAISE","alarm":"TEMP_HIGH"}`, `ALARM_CLEAR`, `ALARM_ACK`, `TRIP_START`, `TRIP_STOP` และ **`WIFI`** (สถานะ Wi-Fi เปลี่ยน ดูหัวข้อ "แอปเห็นค่าที่เปลี่ยนในกล่องอย่างไร")
+- **EVENT** แจ้งเหตุการณ์ของ trip และ alarm: `{"ev":"ALARM_RAISE","alarm":"TEMP_HIGH"}`, `ALARM_CLEAR`, `ALARM_ACK`, `TRIP_START`, `TRIP_STOP`, **`WIFI`** (สถานะ Wi-Fi เปลี่ยน ดูหัวข้อ "แอปเห็นค่าที่เปลี่ยนในกล่องอย่างไร") และ **`TRIPS_PENDING`**, **`SEND`** (ส่ง trip ทาง BLE ดูข้อ 7)
 - **SETTINGS** มากับ EVENT เอง (ตกลง 5 ต.ค.): ทันทีที่แอป subscribe, อีกครั้งเมื่อ session ผ่าน AUTH และเมื่อมีการตั้งค่าเปลี่ยน (จากแอป server หรือ console) ทำให้หน้าตั้งค่าของแอปตรงกับกล่องเสมอ: `{"ev":"SETTINGS","config":{...ทุกค่า...},"editable":[...],"trip_locked":[...],"server_rev":1,"network":{...}}` ส่วน `network` (Wi-Fi แต่ละเครือข่ายพร้อม DHCP หรือ IP คงที่ และ OTA base ไม่มีรหัสผ่าน) จะมีหลัง AUTH เท่านั้น ขนาดราว 1.1 KB จึงมาเป็นหลาย fragment
 
 ### Authorization: แตะเพื่อยืนยันตัว
@@ -125,6 +135,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `EXISTS` | เพิ่มแล้วซ้ำ: เครือข่ายนั้นมีอยู่แล้ว หรือช่องนั้นมีเครือข่ายอยู่ (`ADD_WIFI`) |
 | `NOT_FOUND` | ช่องที่ระบุว่างอยู่ หรือไม่มีเครือข่ายชื่อนั้น (`EDIT_WIFI`, `DEL_WIFI`) |
 | `FULL` | ครบ 5 ช่องแล้ว (`ADD_WIFI`) |
+| `BUSY` | กล่องกำลังส่ง trip ตาม `SEND_TRIPS` ก่อนหน้า รอ event `SEND` `done` หรือสั่ง `SEND_TRIPS_CANCEL` |
 
 หน่วย: อุณหภูมิเป็น °C ตัวเลข, เวลาเป็นวินาที Unix UTC พร้อมคุณภาพแยกต่างหาก (`none`, `rtc`, `gnss`, `host`, `ntp`), ระยะเวลาเป็นวินาที ค่าที่กล่องไม่มีจะ**ไม่ใส่หรือเป็น `null` ไม่เคยเป็น 0**
 
@@ -158,6 +169,8 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `MARK_DELIVERED` | ✎ | `trip_id` | `trip_id`, `trip_date`, `trip_number`, `rows`: แอปส่ง trip ที่จบแล้วให้ server เองแล้ว กล่องจะไม่อัปโหลดซ้ำ (ได้ `ALREADY_ACTIVE` ถ้า trip ยังวิ่ง) |
 | `GET_TRIP_SUMMARY` | | `trip_id` | `trip_id` และเกณฑ์, `samples`, `min`, `max`, `alarms`, `stopped` |
 | `READ_LOG_CHUNK` | | `trip_id`, `from` (seq), `max` (1–16) | `records`, `next` |
+| `SEND_TRIPS` | ✎ | ไม่ใส่อะไร = ทุก trip ที่จบแล้วและ server ยังไม่ได้ครบ (สูงสุด 16 trip) · หรือ `trip_id` และ `from` (seq ไม่ใส่ = 0) = trip เดียว | `trips`: `[{"trip_id","trip_date","trip_number","from","rows"}]`, `rows` รวม, `more` (ยังมี trip เกิน 16): แผนที่จะส่ง แถวตามมาเป็น event `SEND` ทาง EVENT (ข้อ 7) **ทาง BLE เท่านั้น** ต้อง subscribe EVENT ก่อน `BUSY` ถ้ากำลังส่งอยู่ `ALREADY_ACTIVE` ถ้า `trip_id` คือ trip ที่ยังวิ่ง |
+| `SEND_TRIPS_CANCEL` | ✎ | | `cancelled`: `true` ถ้ามีการส่งค้างอยู่ (จะตามด้วย event `SEND` `state: "cancelled"`) |
 | `GET_STORAGE_STATUS` | | | `sectors`, `used`, `free`, `trips`, `days_left` |
 | `SELF_TEST` | | | `health`: อุปกรณ์แต่ละตัวและสถานะ |
 | `REBOOT` | ✎ | | (ตอบก่อน แล้วกล่องรีสตาร์ท) |
@@ -360,7 +373,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 เมื่อผู้ใช้เลือก "จบ trip และส่งข้อมูล" แอปดึงทั้ง trip จากกล่อง สร้างไฟล์ CSV แล้วส่งให้ server เอง (ช่องทางรับไฟล์ยังรอตกลงกับทีม server) ภาพรวมอยู่ที่ [`../server/trip-data-flow.md`](../server/trip-data-flow.md)
 
 1. เรียก `STOP_TRIP` (ถ้า trip ยังวิ่ง)
-2. อ่านทั้ง trip ด้วย `READ_LOG_CHUNK` ทีละ 16 แถว (`trip_id`, `from`, `max`) จนได้ `next` เป็น `null` แต่ละ record เป็น base64 ของแถว 32 ไบต์ ผังไบต์อยู่ใน `firmware/src/record.h` (`READ_LOG_CHUNK` เร็วกว่า CSV ราว 5 เท่า)
+2. รับทั้ง trip ด้วย **`SEND_TRIPS {"trip_id":"<uuid>"}`** ให้กล่องส่งมาเองพร้อมความคืบหน้า (ข้อ 7, dev.70 ขึ้นไป) หรืออ่านเองด้วย `READ_LOG_CHUNK` ทีละ 16 แถว (`trip_id`, `from`, `max`) จนได้ `next` เป็น `null` แบบเดิม แต่ละ record เป็น base64 ของแถว 32 ไบต์ (แถวแรกยาวกว่าเพราะมี header) ผังไบต์อยู่ใน `firmware/src/record.h`
 3. แปลงเป็น CSV คอลัมน์ตามตารางด้านล่าง (คอลัมน์ชุดเดียวกับไฟล์ที่กล่องทำให้บนไดรฟ์ USB) ชื่อไฟล์ `TRIP_<SN>_<YYMMDDhhmm>.csv` เช่น `TRIP_mCDV1-L0169-1069-002_2610071424.csv` (SN เต็มตามฉลาก + เวลาท้องถิ่นตอนเริ่ม trip) ขึ้นบรรทัดด้วย CRLF
 4. ส่งไฟล์ขึ้น server
 5. server ตอบว่าเก็บแล้ว → เรียก `MARK_DELIVERED {"trip_id":"<uuid>"}` (ต้อง AUTH) กล่องจะไม่ส่ง trip นี้ทาง Wi-Fi อีก ถ้าส่งไม่สำเร็จ ไม่ต้องเรียก กล่องยังถือว่า "รอส่ง" และส่งทาง Wi-Fi เองภายหลัง
@@ -411,3 +424,142 @@ trip_id,trip_date,trip_number,seq,sn,timestamp,utc,event,temp,tempmin,tempmax,al
 การขยับธรรมดาไม่เป็นแถว นับรวมในคอลัมน์ `motion` ค่าว่างใน CSV คือ `null`
 
 ถ้าได้ trip เดียวกันทั้งจากแอปและจาก Wi-Fi ของกล่อง server กรองซ้ำด้วย `(trip_id, seq)`
+
+## 7. ส่ง trip ทาง BLE เมื่อกล่องไม่มี Wi-Fi (`SEND_TRIPS`, ตกลง 16 ธ.ค. 2026)
+
+กรณีนี้คือกล่องอยู่ที่ที่ไม่มี Wi-Fi ข้อมูล trip ค้างอยู่ในเครื่อง แล้วมีคนเอามือถือมาแตะ NFC แอปจึงเป็นทางเดียวที่จะพาข้อมูลออกไป **กล่องส่งแถวมาให้เองทาง EVENT** แอปไม่ต้องขอทีละก้อน และทุก event บอกความคืบหน้า จึงแสดงแถบ % ให้ผู้ใช้เห็นได้ทันที
+
+### ลำดับ
+
+```
+แตะ NFC → แอปอ่าน key → ต่อ BLE → subscribe RESPONSE และ EVENT → AUTH
+   │
+   │  กล่องไม่ได้ต่อ Wi-Fi และมี trip ที่ server ยังไม่ได้ครบ
+   ▼
+EVENT  {"ev":"TRIPS_PENDING", ...}        ← กล่องบอกเองว่ามีอะไรค้าง
+   │  (ถ้า trip ยังวิ่ง แอปเรียก STOP_TRIP ก่อน แล้วจะได้ TRIPS_PENDING อีกครั้งที่นับ trip นั้นด้วย)
+   ▼
+แอป → SEND_TRIPS                           ← ตอบกลับเป็นแผน: trip ไหน กี่แถว
+   ▼
+EVENT  SEND state "start"
+EVENT  SEND state "rows"  × หลายครั้ง (ครั้งละ ≤ 16 แถว + ความคืบหน้า)
+EVENT  SEND state "done"
+   ▼
+แอปสร้าง CSV ต่อ trip (ข้อ 6) → ส่งขึ้น server เมื่อมีเน็ต → server ตอบว่าเก็บแล้ว → MARK_DELIVERED
+```
+
+### event `TRIPS_PENDING`
+
+กล่องส่ง**ครั้งเดียวต่อการเชื่อมต่อ** ทันทีที่ AUTH ผ่าน (ต้อง subscribe EVENT แล้ว) และส่งอีกครั้งเมื่อมี trip จบระหว่างที่แอปยังต่ออยู่ **ส่งเฉพาะตอนกล่องไม่ได้ต่อ Wi-Fi และมีอย่างน้อย 1 trip ที่ server ยังไม่ได้ครบ** ถ้ากล่องออนไลน์อยู่จะไม่ส่ง เพราะกล่องส่งขึ้น server เองได้
+
+```json
+{"ev":"TRIPS_PENDING","wifi":false,
+ "trips":[{"trip_id":"430de9b0-49cd-4d82-9728-a6d8bb4cfeb7","trip_date":"20261216","trip_number":2,"rows":6}],
+ "rows":6,"more":false}
+```
+
+| ช่อง | ความหมาย |
+|---|---|
+| `trips` | trip ที่จบแล้วและ server ยังไม่ได้ครบ เรียงเก่าก่อน สูงสุด 16 รายการ trip ที่ยังวิ่งไม่อยู่ในนี้ |
+| `rows` (ในแต่ละ trip) | จำนวนแถวทั้ง trip (แอปต้องได้ทั้ง trip เพื่อทำ CSV) |
+| `rows` (นอกสุด) | รวมทุก trip ใช้บอกผู้ใช้ก่อนเริ่ม เช่น "มีข้อมูลค้าง 2 trip 312 แถว ส่งเลยไหม" |
+| `more` | `true` ถ้ามี trip ค้างเกิน 16 รายการ ส่งชุดนี้เสร็จแล้วเรียก `SEND_TRIPS` อีกรอบ |
+
+แอปไม่ต้องรอ event นี้ก็ได้ เรียก `SEND_TRIPS` ได้ตลอด (เช่นปุ่ม "จบ trip และส่งข้อมูล" ตอนกล่องมี Wi-Fi ก็ใช้ทางนี้ได้)
+
+### คำสั่ง `SEND_TRIPS` (✎ ต้อง AUTH, ทาง BLE เท่านั้น)
+
+```json
+{"id":31,"cmd":"SEND_TRIPS"}
+{"id":32,"cmd":"SEND_TRIPS","trip_id":"430de9b0-49cd-4d82-9728-a6d8bb4cfeb7"}
+{"id":33,"cmd":"SEND_TRIPS","trip_id":"430de9b0-49cd-4d82-9728-a6d8bb4cfeb7","from":48}
+```
+
+- ไม่ใส่ `trip_id`: ทุก trip ที่จบแล้วและ server ยังไม่ได้ครบ (ชุดเดียวกับ `TRIPS_PENDING`) แต่ละ trip ตั้งแต่แถวแรก
+- ใส่ `trip_id`: trip เดียว จะเป็น trip ที่ส่งแล้วก็ได้ (เช่นผู้ใช้ขอไฟล์อีกครั้ง) ใส่ `from` เพื่อส่งต่อจากแถวที่ค้าง (ดู "ถ้าการเชื่อมต่อหลุด")
+
+คำตอบมาก่อน event ทุกตัว และเป็น**แผน**ของสิ่งที่จะส่ง:
+
+```json
+{"id":31,"ok":true,
+ "trips":[{"trip_id":"430de9b0-49cd-4d82-9728-a6d8bb4cfeb7","trip_date":"20261216","trip_number":2,"from":0,"rows":6}],
+ "rows":6,"more":false}
+```
+
+`rows: 0` (ไม่มีอะไรค้าง) = ไม่มี event `SEND` ตามมา
+
+| error | เมื่อ |
+|---|---|
+| `NOT_AUTHORIZED` | ยังไม่ AUTH |
+| `BAD_REQUEST` | ยังไม่ subscribe EVENT (แถวมาทาง EVENT) |
+| `BUSY` | กำลังส่งชุดก่อนอยู่ |
+| `BAD_ARGS` | ไม่มี `trip_id` นี้ หรือ `from` เกินแถวสุดท้าย |
+| `ALREADY_ACTIVE` | `trip_id` คือ trip ที่ยังวิ่ง ให้ `STOP_TRIP` ก่อน |
+| `NOT_SUPPORTED` | ส่งมาทางอื่นที่ไม่ใช่ BLE (MQTT, console) |
+
+`SEND_TRIPS` จำ `id` เหมือนคำสั่ง ✎ อื่น ส่ง `id` เดิมซ้ำจะได้คำตอบเดิม**และไม่เริ่มส่งรอบใหม่**
+
+### event `SEND` (ความคืบหน้าและข้อมูล)
+
+ทุก event มี `"ev":"SEND"` และ `state`:
+
+**`start`** มาครั้งเดียวก่อนแถวแรก:
+```json
+{"ev":"SEND","state":"start","trips":1,"rows":580}
+```
+
+**`rows`** มาหลายครั้ง ครั้งละไม่เกิน 16 แถว (4 แถวถ้า MTU ต่ำกว่า 100):
+```json
+{"ev":"SEND","state":"rows",
+ "trip_id":"0faaa891-e5f1-4959-b05d-df1caaba986c","trip_date":"20261026","trip_number":2,
+ "trip":1,"trips":1,
+ "records":[{"seq":16,"type":16,"data":"<base64>"}, ...],
+ "next":32,
+ "trip_done":32,"trip_rows":580,
+ "done":32,"total":580,"pct":5}
+```
+
+| ช่อง | ความหมาย |
+|---|---|
+| `trip_id`, `trip_date`, `trip_number` | trip ของแถวใน event นี้ |
+| `trip` / `trips` | trip ที่เท่าไรจากทั้งหมดในรอบนี้ เช่น "trip 1 จาก 2" |
+| `records` | แถวตามที่กล่องเก็บ รูปแบบเดียวกับ `READ_LOG_CHUNK` (`seq`, `type`, `data` base64 ตามผังใน `record.h`) |
+| `next` | seq ถัดไปของ trip นี้ หรือ **`null` = trip นี้ครบแล้ว** สร้าง CSV ของ trip นี้ได้เลย |
+| `trip_done` / `trip_rows` | แถวที่ส่งแล้ว / ทั้งหมด **ของ trip นี้** |
+| `done` / `total` / `pct` | แถวที่ส่งแล้ว / ทั้งหมด / เปอร์เซ็นต์ (จำนวนเต็ม 0–100) **ของทั้งรอบ** ใช้ทำแถบความคืบหน้าได้ตรงๆ |
+
+**`done`** มาครั้งเดียวเมื่อส่งครบ:
+```json
+{"ev":"SEND","state":"done","trips":1,"done":580,"total":580,"pct":100}
+```
+
+**`cancelled`** แทน `done` เมื่อแอปสั่ง `SEND_TRIPS_CANCEL`:
+```json
+{"ev":"SEND","state":"cancelled","trips":2,"done":48,"total":312,"pct":15}
+```
+
+### ฝั่งแอปต้องทำอะไร
+
+1. subscribe **EVENT** ก่อนเรียก `SEND_TRIPS` (แถวมาทาง EVENT ไม่ใช่ RESPONSE)
+2. ประกอบ EVENT จาก fragment แบบเดียวกับ RESPONSE (ข้อ 2 "Fragments") event `rows` หนึ่งตัวยาวราว 1.3 KB จึงเป็นหลาย fragment
+3. ระหว่างส่ง แอปยังเรียกคำสั่งอื่นได้ กล่องตอบคั่นระหว่างก้อน
+4. **ตรวจว่าได้ครบ** event ไม่มีการตอบรับ แอปจึงต้องเช็กเองว่า `seq` ของแต่ละ trip ต่อเนื่องตั้งแต่ `from` ถึง `from + rows − 1` ถ้าขาด ให้เรียก `SEND_TRIPS` พร้อม `trip_id` และ `from` ที่ขาด หรืออ่านช่วงนั้นด้วย `READ_LOG_CHUNK`
+5. ได้ `next: null` ของ trip ไหน trip นั้นครบ สร้าง CSV ตามข้อ 6 ได้เลย ไม่ต้องรอ `done`
+6. **`MARK_DELIVERED` เรียกเมื่อ server ตอบว่าเก็บไฟล์แล้วเท่านั้น** ไม่ใช่เมื่อได้ข้อมูลจากกล่อง ถ้ามือถือก็ไม่มีเน็ตตอนนั้น ให้เก็บไฟล์ไว้ส่งทีหลัง กล่องยังถือว่า trip นั้น "รอส่ง" และจะส่งทาง Wi-Fi เองเมื่อเจอเน็ต server กรองซ้ำด้วย `(trip_id, seq)` ข้อมูลจึงไม่ซ้ำ
+7. แถบความคืบหน้า: ใช้ `pct` ของ event `rows` ล่าสุด แสดง "trip `trip` จาก `trips`" ประกอบได้
+
+### ถ้าการเชื่อมต่อหลุด
+
+การส่งหยุดทันทีและไม่มี event บอก (ไม่มีใครรับแล้ว) แตะ NFC ใหม่ ต่อ BLE ใหม่ AUTH แล้ว:
+- trip ที่ได้ครบแล้ว (`next: null`) ใช้ได้เลย
+- trip ที่ได้ไม่ครบ เรียก `SEND_TRIPS {"trip_id":"…","from":<seq ถัดจากที่ได้ล่าสุด>}`
+- หรือเรียก `SEND_TRIPS` เปล่าๆ ให้ส่งทุก trip ที่ยังไม่ถึง server ใหม่ทั้งหมด (ง่ายกว่า แต่ส่งซ้ำส่วนที่ได้แล้ว)
+
+### ความเร็ว (วัดกับกล่อง 002, 16 ธ.ค. 2026, MTU 247)
+
+| trip | แถว | event `rows` | เวลา |
+|---|---|---|---|
+| 16 ธ.ค. #2 | 6 | 1 | 0.1 วินาที |
+| 26 ต.ค. #2 | 580 | 37 | 1.0 วินาที (~600 แถว/วินาที) |
+
+trip 10 วัน บันทึกทุก 5 นาทีมีราว 2,900 แถว ใช้เวลาประมาณ 5 วินาที
