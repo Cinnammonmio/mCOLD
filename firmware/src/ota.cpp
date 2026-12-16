@@ -396,13 +396,28 @@ void run(const Request &r) {
 
 // ---- the version check -----------------------------------------------------
 
+char g_sn[32] = "";
+
+// The check URL, "<sn>" in it replaced by the box's SN.
 bool check_url(char *url, size_t n) {
-  if (get_str("check", url, n)) return true;
-  char base[128];
-  if (!get_str("base", base, sizeof(base))) return false;
-  const size_t bl = strlen(base);
-  snprintf(url, n, "%s%slatest.json", base, bl && base[bl - 1] == '/' ? "" : "/");
+  char t[160];
+  if (!get_str("check", t, sizeof(t))) snprintf(t, sizeof(t), "%s", OTA_CHECK_URL);
+  const char *at = strstr(t, "<sn>");
+  if (at) {
+    snprintf(url, n, "%.*s%s%s", (int)(at - t), t, g_sn, at + 4);
+  } else {
+    snprintf(url, n, "%s", t);
+  }
   return true;
+}
+
+// The first string member of o among names.
+const char *pick(const cJSON *o, const char *const *names) {
+  for (; *names; names++) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, *names);
+    if (cJSON_IsString(v) && v->valuestring[0]) return v->valuestring;
+  }
+  return nullptr;
 }
 
 // GET the check URL; a newer version named there is installed at once.
@@ -423,7 +438,7 @@ void run_check(void) {
     g_check = OtaCheck::Failed;
     return;
   }
-  char body[512];
+  char body[1024];
   int got = 0, status = 0;
   if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
     status = esp_http_client_get_status_code(c);
@@ -440,18 +455,45 @@ void run_check(void) {
     return;
   }
   // An answer of any kind came back from outside: the network is online.
-  cJSON *j = status == 200 ? cJSON_Parse(body) : nullptr;
-  const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
-  const cJSON *f = cJSON_GetObjectItemCaseSensitive(j, "file");
-  if (!cJSON_IsString(v) || !cJSON_IsString(f)) {
-    printf("[ota] check: HTTP %d, no {version, file} in the answer\n", status);
+  // The server team's answer is not fixed yet: the usual names are taken,
+  // at the top or inside "data" / "firmware".
+  static const char *const VER[] = {"version", "ver", "firmware_version", "fw_version",
+                                    "latest_version", nullptr};
+  static const char *const FILE_[] = {"file", "filename", "file_name", "url", "download_url",
+                                      "firmware_url", "path", nullptr};
+  cJSON *j = status >= 200 && status < 300 ? cJSON_Parse(body) : nullptr;
+  const cJSON *o = j;
+  const char *v = pick(o, VER), *f = pick(o, FILE_);
+  static const char *const SUB[] = {"data", "firmware"};
+  for (const char *in : SUB) {
+    if (v && f) break;
+    const cJSON *sub = cJSON_GetObjectItemCaseSensitive(j, in);
+    if (cJSON_IsObject(sub)) {
+      o = sub;
+      v = pick(o, VER);
+      f = pick(o, FILE_);
+    }
+  }
+  if (!v || !f) {
+    if (status == 404) {
+      printf("[ota] check: HTTP 404: no firmware for this box on the server\n");
+    } else {
+      printf("[ota] check: HTTP %d, no version and file in: %.120s\n", status, body);
+    }
     cJSON_Delete(j);
     g_check = OtaCheck::Online;
     return;
   }
-  snprintf(g_latest, sizeof(g_latest), "%s", v->valuestring);
+  snprintf(g_latest, sizeof(g_latest), "%s", v);
   Request r = {true, true, false, ""};
-  snprintf(r.name, sizeof(r.name), "%s", f->valuestring);
+  if (f[0] == '/') {
+    // A path on the check URL's host.
+    const char *host = strstr(url, "://");
+    const char *end = host ? strchr(host + 3, '/') : nullptr;
+    snprintf(r.name, sizeof(r.name), "%.*s%s", end ? (int)(end - url) : 0, url, f);
+  } else {
+    snprintf(r.name, sizeof(r.name), "%s", f);
+  }
   cJSON_Delete(j);
   const bool newer = vercmp(g_latest, running_version()) > 0;
   say(false, "{\"state\":\"checked\",\"latest\":\"%s\",\"running\":\"%s\",\"newer\":%s}", g_latest,
@@ -653,7 +695,8 @@ void task(void *) {
 
 }  // namespace
 
-void ota_start(void) {
+void ota_start(const char *sn) {
+  snprintf(g_sn, sizeof(g_sn), "%s", sn ? sn : "");
   char s[sizeof(g_out)];
   if (get_str("report", s, sizeof(s))) {      // not yet heard by the server
     memcpy(g_out, s, sizeof(g_out));
@@ -782,10 +825,10 @@ void ota_print(void) {
   printf("  base    %s\n", base[0] ? base : "(none: ota base URL)");
   char chk[200];
   const bool own = get_str("check", chk, sizeof(chk));
-  if (!own && !check_url(chk, sizeof(chk))) chk[0] = 0;
+  check_url(chk, sizeof(chk));
   static const char *const CHK[] = {"not yet", "asked", "online", "no answer", "no URL"};
-  printf("  check   %s%s; last: %s%s%s\n", chk[0] ? chk : "(none)", own ? "" : chk[0] ? " (from base)" : "",
-         CHK[(int)g_check], g_latest[0] ? ", newest " : "", g_latest);
+  printf("  check   %s (%s); last: %s%s%s\n", chk, own ? "set" : "default", CHK[(int)g_check],
+         g_latest[0] ? ", newest " : "", g_latest);
   printf("  state   %s\n", g_state);
   if (g_pending) {
     printf("  confirm by reaching the broker%s in %ld s%s\n", g_via_ble ? " or the app's AUTH" : "",

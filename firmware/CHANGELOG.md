@@ -38,6 +38,16 @@ To cut a release:
 
 P7, power: in progress.
 
+- **The server's check path** (2026-12-16): the version check after a trip
+  now GETs `https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest` by default, `<sn>` replaced by the box's SN (also in a
+  URL set with `ota check URL`). The answer's format is not agreed yet, so
+  besides `version` / `file` the usual names are taken (`firmware_version`,
+  `download_url`, `url`, ...), at the top or inside `data` / `firmware`;
+  `file` may be a whole URL, a `/path` on the check host or a name under
+  the base. A 404 (the server's answer today) is "no firmware for this
+  box". Box 002: TLS to the server OK, 404 handled, a nested answer parsed.
+  0.7.0-dev.74; dev.75 is the same code, built for an OTA test.
+
 - **Radio around a trip, firmware check after it, OTA from the app**
   (2026-12-16). `START_TRIP` drops the BLE link 0.5 s after the answer and
   turns Wi-Fi off; for the whole trip neither Wi-Fi nor BLE advertising

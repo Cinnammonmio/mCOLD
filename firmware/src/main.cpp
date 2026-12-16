@@ -1654,7 +1654,7 @@ void print_help(void) {
   printf("  ota             firmware slots, update state, base URL\n");
   printf("  ota base URL    where file names from the server are fetched (http/https)\n");
   printf("  ota check [URL|clear]  ask the update server for a newer image now; or\n");
-  printf("                  set where to ask (default <base>/latest.json)\n");
+  printf("                  set where to ask; <sn> becomes the SN (default %s)\n", OTA_CHECK_URL);
   printf("  ota FILE|URL [force]  install now; force skips the version and trip\n");
   printf("                  checks, never the signature\n");
   printf("  ota rollback-test  the next new image will not confirm: watch it roll back\n\n");
@@ -1967,7 +1967,7 @@ void run_command(char *line) {
     printf("  asked: see `ota` in a few seconds (needs Wi-Fi)\n");
   } else if (!strcmp(line, "ota check clear")) {
     ota_set_check(nullptr);
-    printf("  cleared: <base>/latest.json\n");
+    printf("  cleared: %s\n", OTA_CHECK_URL);
   } else if (!strncmp(line, "ota check ", 10)) {
     printf("  %s\n", ota_set_check(line + 10) ? "stored" : "ota check http(s)://host/path (under 160)");
   } else if (!strncmp(line, "ota base ", 9)) {
@@ -2239,7 +2239,7 @@ extern "C" void app_main(void) {
     auth_init(sn);     // a new key; the NFC task puts it on the tag
     ble_start(sn);     // after NVS (bonds) and rpc (what it carries)
     net_start();       // Wi-Fi, if credentials are set
-    ota_start();       // a new image on probation, or a rollback to report
+    ota_start(sn);     // a new image on probation, or a rollback to report
     uplink_start(sn);  // MQTT once Wi-Fi is up
     debug_start(sn);   // after uplink: its broker login is the default
     // A full log gives up what the server already has first.

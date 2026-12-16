@@ -468,8 +468,12 @@ firmware message too.
 
 **Check after a trip (0.7.0-dev.71).** Once the internet is found after
 a trip, the box GETs a check URL once per network: NVS `check` (console
-`ota check URL`), else `<base>/latest.json`. The answer is
-`{"version":"0.7.1","file":"mCOLD_0.7.1.bin"}`; a newer `version` is
+`ota check URL`), else `https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest`
+(0.7.0-dev.74; `<sn>` becomes the box's SN). The answer is
+`{"version":"0.7.1","file":"mCOLD_0.7.1.bin"}` (`file` a whole URL, a
+`/path` on the same host, or a name under the base; other usual field
+names are taken too, also inside `data`; a 404 means no firmware for this
+box); a newer `version` is
 downloaded and installed as above, and `{"state":"checked","latest",
 "running","newer"}` goes to `ota/state`. Any HTTP answer, a 404 too,
 counts as internet. The path is still the server team's to name.

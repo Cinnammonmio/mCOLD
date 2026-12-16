@@ -37,7 +37,7 @@
 
 // Early, after NVS and before the uplink: settles the first boot of a
 // new image, or notices a rollback.
-void ota_start(void);
+void ota_start(const char *sn);   // sn: for <sn> in the check URL
 
 // A file to install: a name (joined to the base URL) or a whole URL.
 // From the server, a name already handled is ignored, so a retained
@@ -66,15 +66,18 @@ bool ota_get_base(char *out, size_t n);
 // ---- is there a newer image? (decided 2026-12-16) -------------------------
 //
 // After a trip, once Wi-Fi is up, the uplink asks: GET the check URL (NVS
-// "check"; without one, <base>/latest.json) for
+// "check"; without one, OTA_CHECK_URL), "<sn>" in it replaced by the box's
+// SN, for
 //   {"version":"0.7.1","file":"mCOLD_0.7.1.bin"}
-// and if that version is newer than the running one, the file is fetched
-// and installed at once, as if the server had named it. Any HTTP answer at
-// all also proves the network reaches the internet.
+// (other usual names are taken too, also inside "data": see run_check) and
+// if that version is newer than the running one, the file is fetched and
+// installed at once, as if the server had named it. Any HTTP answer at all,
+// a 404 too, also proves the network reaches the internet.
+static const char OTA_CHECK_URL[] = "https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest";
 enum class OtaCheck : uint8_t { Idle, Asked, Online, Failed, NoUrl };
 void ota_check_now(void);
 OtaCheck ota_check_state(void);
-// Empty or null: back to <base>/latest.json.
+// Empty or null: back to OTA_CHECK_URL.
 bool ota_set_check(const char *url);
 bool ota_get_check(char *out, size_t n);    // the URL in use; false if none
 

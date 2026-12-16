@@ -119,7 +119,7 @@ payload คือชื่อไฟล์อย่างเดียว เช�
 {"ver":"0.7.1","via":"app","state":"rebooting","from":"0.7.0"}
 ```
 
-`checked` คือผลที่กล่องเช็ค `latest.json` เองหลังจบ trip, `via:"app"` คือแอปส่ง firmware ทาง BLE ดู [`../OTA.md`](../OTA.md)
+`checked` คือผลที่กล่องเช็คเวอร์ชันเองหลังจบ trip (`…/devices/<sn>/firmware/latest`), `via:"app"` คือแอปส่ง firmware ทาง BLE ดู [`../OTA.md`](../OTA.md)
 
 ### `mcold/v1/<sn>/config` — ตั้งค่า (retain)
 
