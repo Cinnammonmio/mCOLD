@@ -172,7 +172,7 @@ firmware: 0.7.0-dev.73
 5. broker จำกัดขนาดข้อความไว้เท่าไร (ก้อนละ 20 แถว ≈ 6 KB ต้องไม่ต่ำกว่า 8 KB)
 6. แอปจะส่งไฟล์ CSV ของ trip ขึ้น server ทางไหน (HTTPS endpoint หรือ MQTT) และ server ตอบอะไรเมื่อเก็บแล้ว
    — แอปต้องได้คำยืนยันก่อนบอกกล่องว่า "ส่งแล้ว" (`MARK_DELIVERED`)
-7. **path ของไฟล์เช็คเวอร์ชัน** (`latest.json`, ข้อ 8) ที่กล่องและแอปเรียกหลังจบ trip
+7. ~~path ของการเช็คเวอร์ชัน~~ ได้แล้ว: `https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest` (ข้อ 8) · รูปแบบคำตอบตอนมี firmware
 
 ## 8. อัปเดต firmware (OTA)
 
@@ -193,7 +193,7 @@ firmware: 0.7.0-dev.73
 | `deferred` + `reason` | รอก่อน: มี trip อยู่ (`trip`) หรือแบตต่ำกว่า 30% (`battery`) แล้วทำเองเมื่อพร้อม |
 | `rolled_back` | เวอร์ชันใหม่ต่อ broker ไม่ได้ใน 3 นาที กล่องถอยกลับเวอร์ชันเดิมเอง |
 | `skipped` | เวอร์ชันไม่ใหม่กว่าที่มีอยู่ |
-| `checked` + `latest`, `newer` | กล่องเช็ค `latest.json` เองหลังจบ trip (ด้านล่าง) |
+| `checked` + `latest`, `newer` | กล่องเช็คเวอร์ชันเองหลังจบ trip (ด้านล่าง) |
 | `via: "app"` | แอปส่ง firmware ทาง BLE (`receiving`, `rebooting`, `failed`) |
 
 4. ได้ `ok` แล้ว ให้ลบ retained message (publish ค่าว่างแบบ retain ไปที่ topic เดิม)
@@ -203,13 +203,14 @@ server ไม่ต้องตรวจอะไร: กล่องตรว�
 เวอร์ชันที่กล่องใช้อยู่ดูได้จาก `status` → `fw.ver`
 
 **ใหม่ใน 0.7.0-dev.71: กล่องเช็คเวอร์ชันเองหลังจบ trip** ไม่ต้อง publish ชื่อไฟล์ทีละกล่อง
-วาง `latest.json` ไว้ในโฟลเดอร์ firmwares (path จริงรอทีม server กำหนด ระหว่างนี้กล่องใช้ `<ota_base>/latest.json`):
+กล่องเรียก `GET https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest` (ฝังใน firmware ตั้งแต่ 0.7.0-dev.74) และต้องการคำตอบ:
 
 ```json
-{"version":"0.7.1","file":"mCOLD_0.7.1.bin"}
+{"version":"0.7.1","file":"https://drive.siamatic.co.th/media/firmwares/mCOLD_0.7.1.bin"}
 ```
 
-กล่องที่จบ trip แล้วต่อเน็ตได้จะ GET ไฟล์นี้ ถ้า `version` ใหม่กว่าก็โหลด `file` และติดตั้งเอง (ตรวจเหมือนข้อบน)
+(`file` เป็น URL เต็ม, path `/…` หรือชื่อไฟล์ก็ได้ ชื่อช่องอื่นที่กล่องรับดู `OTA.md` ข้อ 4 · 404 = ไม่มี firmware ให้กล่องนี้)
+กล่องที่จบ trip แล้วต่อเน็ตได้จะ GET ครั้งเดียวต่อเครือข่าย ถ้า `version` ใหม่กว่าก็โหลด `file` และติดตั้งเอง (ตรวจเหมือนข้อบน)
 แอปใช้ไฟล์เดียวกันเพื่อขึ้น popup ให้ผู้ใช้อัปเดตทาง BLE · รายละเอียดทั้งหมดใน [`../OTA.md`](../OTA.md)
 
 ---

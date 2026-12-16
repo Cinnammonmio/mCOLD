@@ -99,5 +99,5 @@ trip "ส่งแล้ว" ยังอยู่ในเครื่อง �
 | ฝ่าย | ต้องทำ |
 |---|---|
 | firmware | ✅ เสร็จใน 0.7.0-dev.5 |
-| server | subscribe `mcold/+/rec` · ประกอบ trip จาก `part` · ตอบ ACK ทุกก้อน · กรองซ้ำด้วย (trip_id, seq) · รับไฟล์ CSV จากแอป · `status` มาหลังจบ trip (ระหว่าง trip ไม่มี) · วาง `latest.json` ([`../OTA.md`](../OTA.md) ข้อ 4) |
+| server | subscribe `mcold/+/rec` · ประกอบ trip จาก `part` · ตอบ ACK ทุกก้อน · กรองซ้ำด้วย (trip_id, seq) · รับไฟล์ CSV จากแอป · `status` มาหลังจบ trip (ระหว่าง trip ไม่มี) · ตอบ `…/devices/<sn>/firmware/latest` ([`../OTA.md`](../OTA.md) ข้อ 4) |
 | แอป | ปุ่ม "จบ trip" และ "จบ trip และส่งข้อมูล" · ดึง trip ผ่าน BLE (`SEND_TRIPS` + แถบ %) · รับ `TRIPS_PENDING` แล้วถามผู้ใช้ว่าจะส่งไหม · สร้าง CSV · ส่งขึ้น server · เรียก `MARK_DELIVERED` |

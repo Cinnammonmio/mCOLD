@@ -1,10 +1,10 @@
 ---
 name: OTA
 lang: th
-version: 1.0
+version: 1.1
 status: draft
 date: 2026-12-16
-firmware: 0.7.0-dev.73
+firmware: 0.7.0-dev.75
 ---
 
 # mCOLD — อัปเดต firmware (OTA)
@@ -15,7 +15,7 @@ firmware: 0.7.0-dev.73
 
 | ทาง | ใครเริ่ม | ต้องมี | ใครต้องทำอะไร |
 |---|---|---|---|
-| **A. กล่องเช็คเองหลังจบ trip** | กล่อง อัตโนมัติ | Wi-Fi ที่ออกเน็ตได้ | **server**: ไฟล์ `latest.json` + ไฟล์ firmware (ข้อ 4) |
+| **A. กล่องเช็คเองหลังจบ trip** | กล่อง อัตโนมัติ | Wi-Fi ที่ออกเน็ตได้ | **server**: endpoint `…/devices/<sn>/firmware/latest` + ไฟล์ firmware (ข้อ 4) |
 | **B. server สั่งทาง MQTT** | server | Wi-Fi ที่ออกเน็ตได้ | server: ส่งชื่อไฟล์ที่ `mcold/v1/<sn>/firmware` (มีอยู่แล้ว, [`server/server-mqtt-brief.md`](server/server-mqtt-brief.md)) |
 | **C. แอปส่งไฟล์ทาง BLE** | ผู้ใช้กดใน popup ของแอป | มือถือแตะ NFC (กล่องไม่ต้องมี Wi-Fi) | **แอป**: popup + ส่งไฟล์ (ข้อ 5) |
 
@@ -65,12 +65,12 @@ STOP_TRIP ──► แอปที่ต่ออยู่ต่อได้ต
 เมื่อจบ trip และกล่องต่อ Wi-Fi ได้ กล่องเรียก HTTP GET **ครั้งเดียวต่อเครือข่าย**:
 
 ```
-GET <check URL>
+GET https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest
 ```
 
-**path รอทีม server กำหนด** ระหว่างนี้ถ้าไม่ได้ตั้ง กล่องใช้ `<ota_base>/latest.json` คือไฟล์ชื่อ `latest.json` ในโฟลเดอร์เดียวกับไฟล์ firmware (`ota_base` ตั้งทาง `APPLY_CONFIG` หรือ config ของ server ได้อยู่แล้ว) ตั้ง URL เต็มเองได้ที่ console ด้วย `ota check <URL>` เมื่อทีม server ให้ path แล้ว firmware จะเพิ่มให้ตั้งผ่าน config ของ server ด้วย
+`<sn>` คือ SN ของกล่อง เช่น `.../devices/mCDV1-L0169-1069-002/firmware/latest` (path จากทีม server 16 ธ.ค. 2026 ฝังใน firmware ตั้งแต่ 0.7.0-dev.74) ตั้ง URL อื่นเองได้ที่ console ด้วย `ota check <URL>` (ใส่ `<sn>` ได้) และ `ota check clear` กลับไปใช้ค่านี้
 
-คำตอบที่กล่องต้องการ (HTTP 200, JSON):
+คำตอบที่กล่องต้องการ (HTTP 2xx, JSON):
 
 ```json
 {"version":"0.7.1","file":"mCOLD_0.7.1.bin"}
@@ -78,12 +78,18 @@ GET <check URL>
 
 | ช่อง | ความหมาย |
 |---|---|
-| `version` | เวอร์ชันล่าสุดที่ให้กล่องใช้ ตรงกับใน image (`PROJECT_VER`) |
-| `file` | ชื่อไฟล์ใน `ota_base` (ตัวอักษร ตัวเลข `._-+` เท่านั้น) หรือ URL เต็ม `http(s)://…` |
+| `version` | เวอร์ชันล่าสุดที่ให้กล่องนี้ใช้ ตรงกับใน image (`PROJECT_VER`) |
+| `file` | URL เต็ม `https://…` ของไฟล์ (แนะนำ) หรือ path บน host เดียวกัน `/…` หรือชื่อไฟล์ใน `ota_base` (ตัวอักษร ตัวเลข `._-+` เท่านั้น) |
+
+**รูปแบบคำตอบยังไม่ตกลงกับทีม server** กล่องจึงรับชื่ออื่นที่ใช้กันบ่อยด้วย ทั้งที่ระดับบนสุดหรือข้างใน `data` / `firmware`:
+`version`, `ver`, `firmware_version`, `fw_version`, `latest_version` และ `file`, `filename`, `file_name`, `url`, `download_url`, `firmware_url`, `path`
+เช่น `{"data":{"firmware_version":"0.7.1","download_url":"https://…/mCOLD_0.7.1.bin"}}` ใช้ได้ (ทดสอบแล้ว)
+
+**HTTP 404** (ตอนนี้ server ตอบ `{"error":"not found"}`) = ยังไม่มี firmware สำหรับกล่องนี้ กล่องไม่ทำอะไร
 
 - `version` ใหม่กว่าที่รันอยู่ → กล่องดาวน์โหลด `file` ทันที แล้วตรวจตามข้อ 2 และรีบูต
 - เท่าเดิมหรือเก่ากว่า → ไม่ทำอะไร
-- ไฟล์ที่เคยจัดการไปแล้ว (ติดตั้ง ข้าม หรือพังจนเลิกลอง) ไม่โหลดซ้ำแม้ `latest.json` ยังชี้อยู่
+- ไฟล์ที่เคยจัดการไปแล้ว (ติดตั้ง ข้าม หรือพังจนเลิกลอง) ไม่โหลดซ้ำแม้ server ยังชี้อยู่
 - https ใช้ใบรับรองจาก CA สาธารณะ (เช่น Let's Encrypt) ได้เลย
 - **คำตอบ HTTP แบบไหนก็ได้ (แม้ 404) ถือว่าเครือข่ายนี้ออกเน็ตได้** กล่องใช้ GET นี้เป็นตัวเช็คเน็ตด้วย ควรตอบเร็ว (กล่องรอ 10 วินาที)
 
@@ -104,7 +110,7 @@ GET <check URL>
 
 ### เมื่อไรแสดง popup
 
-1. แอปเก็บไฟล์ล่าสุดจาก server: อ่าน `latest.json` ที่เดียวกับข้อ 4 แล้วโหลด `file` มาเก็บไว้ในเครื่อง
+1. แอปถาม server ที่เดียวกับข้อ 4 (`…/devices/<sn>/firmware/latest` ด้วย SN จาก NFC/INFO) แล้วโหลด `file` มาเก็บไว้ในเครื่อง
 2. แตะ NFC แล้วต่อ BLE เทียบ `fw` จาก INFO/`GET_INFO` กับ `version` ตามกฎข้อ 2.2 ถ้าของ server ใหม่กว่า ให้ขึ้น popup **"มี firmware ใหม่ X.Y.Z อัปเดตเลยไหม"** ผู้ใช้กดเอง ไม่อัปเดตเงียบๆ
 3. ไม่ขึ้น popup ถ้า trip กำลังวิ่ง (`GET_STATUS` → `trip.active`) และควรบอกถ้าแบตต่ำกว่า 30% และไม่ได้เสียบ USB (`power.soc`, `power.external`) เพราะกล่องจะปฏิเสธ
 
@@ -188,7 +194,7 @@ server publish ชื่อไฟล์ (retained) ที่ `mcold/v1/<sn>/firm
 |---|---|
 | `ota` | เวอร์ชันที่รัน, slot, URL ที่ใช้เช็ค, ผลเช็คล่าสุด, สถานะ |
 | `ota check` | เช็คเวอร์ชันเดี๋ยวนี้ (ต้องมี Wi-Fi) |
-| `ota check <URL>` / `ota check clear` | ตั้ง URL ของ `latest.json` / กลับไปใช้ `<ota_base>/latest.json` |
+| `ota check <URL>` / `ota check clear` | ตั้ง URL ที่ใช้เช็ค (`<sn>` แทนด้วย SN) / กลับไปใช้ค่าในข้อ 4 |
 | `ota base <URL>` | โฟลเดอร์ไฟล์ firmware |
 | `wifi off` / `wifi on` | จำลองไม่มี Wi-Fi (ใน RAM รีบูตแล้วกลับมา) |
 
@@ -198,7 +204,7 @@ server publish ชื่อไฟล์ (retained) ที่ `mcold/v1/<sn>/firm
 |---|---|
 | `START_TRIP` ทาง BLE | แอปถูกตัด 0.6 วินาทีหลังได้คำตอบ, Wi-Fi ปิด, 60 วินาทีระหว่าง trip ไม่มีการต่อ Wi-Fi และไม่ประกาศ BLE |
 | แตะ (`ble on`) ระหว่าง trip แล้ว `STOP_TRIP` | แอปต่ออยู่ต่อ, ได้ `TRIPS_PENDING`, `SEND_TRIPS` ครบ 100%, กล่องหยุดประกาศ |
-| หลังจบ trip | Wi-Fi ต่อ, broker ตอบ, เช็ค `latest.json` เจอ 0.7.0-dev.71 ใหม่กว่า → โหลด 1.6 MB ใน 14 วินาที → รีบูต → ต่อ broker → ยืนยัน |
+| หลังจบ trip | Wi-Fi ต่อ, broker ตอบ, เช็ค (`latest.json` บน PC) เจอ 0.7.0-dev.71 ใหม่กว่า → โหลด 1.6 MB ใน 14 วินาที → รีบูต → ต่อ broker → ยืนยัน |
 | `OTA_BEGIN` เวอร์ชันเก่า | `NOT_NEWER` |
 | แอปส่ง 0.7.0-dev.72 ทาง BLE (ปิด uplink ไว้) | 1,642,496 ไบต์ใน 108 วินาที, `OTA_END` ok, รีบูต, แตะใหม่ + AUTH → ยืนยัน |
 | แอปส่ง 0.7.0-dev.73 ทาง BLE (เปิด uplink) | 114 วินาที, รีบูต, ยืนยันด้วย broker |
@@ -207,6 +213,6 @@ server publish ชื่อไฟล์ (retained) ที่ `mcold/v1/<sn>/firm
 
 ## 9. รอคำตอบ
 
-1. **ทีม server:** path ของไฟล์เช็คเวอร์ชัน และจะใช้ `latest.json` รูปแบบข้อ 4 ไหม
+1. ~~path~~ ได้แล้ว (ข้อ 4) · **ทีม server:** รูปแบบคำตอบ (ชื่อช่อง `version` และ `file`) เมื่อมี firmware ให้กล่อง
 2. **ทีม server:** URL ที่แอปใช้โหลดไฟล์ firmware (ใช้ที่เดียวกับ `ota_base` ได้ไหม)
 3. **ทีมแอป:** รับลำดับข้อ 5 ไหม โดยเฉพาะการให้ผู้ใช้แตะอีกครั้งหลังรีบูตเพื่อยืนยัน
