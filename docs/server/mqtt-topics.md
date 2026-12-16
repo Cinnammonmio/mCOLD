@@ -1,9 +1,9 @@
 ---
 name: MQTT-Topics
 lang: th
-version: 1.5
-date: 2026-11-02
-firmware: 0.7.0-dev.66
+version: 1.6
+date: 2026-12-16
+firmware: 0.7.0-dev.73
 ---
 
 # mCOLD — MQTT topics
@@ -30,6 +30,7 @@ firmware: 0.7.0-dev.66
 - ตอนเสียบไฟ: ต่อค้างตลอด
 - ตอนใช้แบต: เปิดเป็นรอบ ๆ (session) ตาม `upload_period_s` (ค่าเริ่มต้น 5 นาที) เมื่อมีข้อมูลรอส่ง
   และเช็คอินทุก 6 ชั่วโมงแม้ไม่มีข้อมูล ในแต่ละ session กล่องรอ ACK ได้ไม่เกิน 10 วินาที
+- **ระหว่าง trip: ไม่ต่อเลย** (ตั้งแต่ 0.7.0-dev.71 ทั้งใช้แบตและเสียบไฟ) หลังจบ trip กล่องหาเน็ต 5 นาที ดู [`trip-data-flow.md`](trip-data-flow.md)
 
 ## Topics
 
@@ -69,7 +70,7 @@ firmware: 0.7.0-dev.66
 ```
 
 ส่งเฉพาะ trip ที่จบแล้ว ก้อนละ 20 แถว (ก้อนที่ k = `seq` 20(k−1)…20k−1) · `last: true` คือก้อนสุดท้าย
-ระหว่าง trip ส่งแค่ `status` — ดู [`trip-data-flow.md`](trip-data-flow.md)
+ระหว่าง trip ไม่ส่งอะไร (กล่องไม่ต่อ Wi-Fi) — ดู [`trip-data-flow.md`](trip-data-flow.md)
 ทุกแถวมี column ชุดเดียวกัน ไม่ว่าจะเป็น sample หรือ event · **key คือ (trip_id, seq)** (`trip_id` เป็น UUID ที่กล่องสร้าง, `sn` อยู่ที่หัวชุดและใน topic) · แถวใน MQTT ไม่มี `sn`, `utc`, `detail` และ `timestamp` เป็นวินาที Unix
 ความหมายของแต่ละ column และรายการ event อยู่ใน brief ข้อ 3
 
@@ -114,7 +115,11 @@ payload คือชื่อไฟล์อย่างเดียว เช�
 {"file":"mCOLD_0.7.1.bin","state":"failed","reason":"..."}
 {"file":"mCOLD_0.7.1.bin","state":"deferred","reason":"trip"}
 {"ver":"0.7.1","state":"rolled_back","running":"0.7.0"}
+{"state":"checked","latest":"0.7.1","running":"0.7.0","newer":true}
+{"ver":"0.7.1","via":"app","state":"rebooting","from":"0.7.0"}
 ```
+
+`checked` คือผลที่กล่องเช็ค `latest.json` เองหลังจบ trip, `via:"app"` คือแอปส่ง firmware ทาง BLE ดู [`../OTA.md`](../OTA.md)
 
 ### `mcold/v1/<sn>/config` — ตั้งค่า (retain)
 

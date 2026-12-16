@@ -1653,6 +1653,8 @@ void print_help(void) {
   printf("  poweroff        bench: the battery-empty switch-off; replug USB to restart\n");
   printf("  ota             firmware slots, update state, base URL\n");
   printf("  ota base URL    where file names from the server are fetched (http/https)\n");
+  printf("  ota check [URL|clear]  ask the update server for a newer image now; or\n");
+  printf("                  set where to ask (default <base>/latest.json)\n");
   printf("  ota FILE|URL [force]  install now; force skips the version and trip\n");
   printf("                  checks, never the signature\n");
   printf("  ota rollback-test  the next new image will not confirm: watch it roll back\n\n");
@@ -1960,7 +1962,15 @@ void run_command(char *line) {
                          ? "stored; connecting" : "mqtt set HOST PORT [USER PASS]");
   }
   else if (!strcmp(line, "ota")) ota_print();
-  else if (!strncmp(line, "ota base ", 9)) {
+  else if (!strcmp(line, "ota check")) {
+    ota_check_now();
+    printf("  asked: see `ota` in a few seconds (needs Wi-Fi)\n");
+  } else if (!strcmp(line, "ota check clear")) {
+    ota_set_check(nullptr);
+    printf("  cleared: <base>/latest.json\n");
+  } else if (!strncmp(line, "ota check ", 10)) {
+    printf("  %s\n", ota_set_check(line + 10) ? "stored" : "ota check http(s)://host/path (under 160)");
+  } else if (!strncmp(line, "ota base ", 9)) {
     const bool saved = ota_set_base(line + 9);
     if (saved) settings_touch();
     printf("  %s\n", saved ? "stored" : "ota base http(s)://host/path (under 128)");

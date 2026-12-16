@@ -40,6 +40,12 @@ char g_failed[33] = "";         // the last one that refused us
 // edited one at once, not after a backoff and not whichever is strongest.
 char g_prefer[33] = "";         // join this one first, if it is in range
 volatile bool g_rejoin = false; // the next disconnect is ours: retry at once
+// Networks passed over in this round (decided 2026-12-16): one that refused
+// us, or that let us on with no way out to the internet. The next attempt
+// takes the strongest known one in range that is not here; when every one
+// in range is, the round starts again. Cleared once the internet is reached.
+char g_skip[NET_MAX][33];
+int g_nskip = 0;
 // The last failed attempt, for the app (decided 2026-10-08): which network
 // (empty: none of the known ones was in range), the driver's reason, how
 // many in a row, and a counter that moves with each so a repeat is news.
@@ -182,6 +188,18 @@ void migrate(void) {
 
 // ---- joining ------------------------------------------------------------
 
+bool skipped(const char *ssid) {
+  for (int i = 0; i < g_nskip; i++) {
+    if (!strcmp(g_skip[i], ssid)) return true;
+  }
+  return false;
+}
+
+void skip_add(const char *ssid) {
+  if (!ssid[0] || skipped(ssid) || g_nskip >= NET_MAX) return;
+  snprintf(g_skip[g_nskip++], sizeof(g_skip[0]), "%s", ssid);
+}
+
 void schedule_retry(void) {
   // Back off, doubling to a minute: networks that are not there should
   // not cost the battery a scan every second.
@@ -229,7 +247,7 @@ void attempt(void) {
   if (!known) return;
 
   // First the network that worked last time, straight to it.
-  if (!g_fast_tried && g_fast.magic == FAST_MAGIC) {
+  if (!g_fast_tried && g_fast.magic == FAST_MAGIC && !skipped(g_fast.ssid)) {
     g_fast_tried = true;
     for (int i = 0; i < n; i++) {
       if (strcmp(list[i].ssid, g_fast.ssid)) continue;
@@ -253,6 +271,8 @@ void attempt(void) {
 
   int best = -1, second = -1;
   int8_t best_rssi = -128, second_rssi = -128;
+  bool any_seen = false;
+again:
   for (int i = 0; i < n; i++) {
     if (!list[i].ssid[0]) continue;      // an empty slot is not a hidden network
     int8_t rssi = -128;
@@ -264,6 +284,8 @@ void attempt(void) {
       }
     }
     if (!seen) continue;
+    any_seen = true;
+    if (skipped(list[i].ssid)) continue;   // passed over this round
     if (best < 0 || rssi > best_rssi) {
       second = best;
       second_rssi = best_rssi;
@@ -273,6 +295,12 @@ void attempt(void) {
       second = i;
       second_rssi = rssi;
     }
+  }
+  if (best < 0 && any_seen && g_nskip) {
+    // Every one in range was passed over: a new round, from the strongest.
+    printf("[net] every known network in range tried; again from the strongest\n");
+    g_nskip = 0;
+    goto again;
   }
   if (best < 0) {
     printf("[net] none of the %d known networks in range\n", known);
@@ -349,6 +377,7 @@ void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
       g_fail_count = g_fail_count + 1;
       g_fail_seq = g_fail_seq + 1;
       snprintf(g_failed, sizeof(g_failed), "%s", g_cur);   // try another next
+      skip_add(g_cur);
       g_fast.magic = 0;             // and not directly again
     }
     // A direct join that failed is retried at once, with a scan.
@@ -493,10 +522,22 @@ void net_start(void) {
 void net_want(bool on) { g_want = on; }
 
 void net_set_off(bool off) { g_off = off; }
+
+void net_skip_current(void) {
+  if (!g_connected && !g_connecting) return;
+  printf("[net] leaving %s: no way out to the internet\n", g_cur);
+  skip_add(g_cur);
+  g_fast.magic = 0;
+  g_rejoin = true;          // the disconnect is ours: the next network at once
+  esp_wifi_disconnect();
+}
+
+void net_internet_ok(void) { g_nskip = 0; }
 bool net_off(void) { return g_off; }
 
 void net_stop(void) {
   g_want = false;
+  g_nskip = 0;              // the next session starts a fresh round
   if (!g_started) return;
   esp_wifi_disconnect();
   esp_wifi_stop();

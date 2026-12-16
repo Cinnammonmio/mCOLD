@@ -35,6 +35,12 @@ void net_want(bool on);
 // no Wi-Fi in reach. RAM only, so a reboot brings the network back.
 void net_set_off(bool off);
 bool net_off(void);
+// The network joined lets us on but not out (no internet): leave it and try
+// the next known one in range at once; every one in range gets its turn
+// before the strongest is tried again.
+void net_skip_current(void);
+// The internet answered: the networks passed over get their chance again.
+void net_internet_ok(void);
 // Before deep sleep: the radio off cleanly.
 void net_stop(void);
 

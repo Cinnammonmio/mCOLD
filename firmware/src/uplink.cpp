@@ -613,6 +613,73 @@ uint32_t pending(void) {
   return us.records_pending;
 }
 
+// ---- around a trip (decided 2026-12-16) ----------------------------------
+//
+// While a trip runs the radio stays off: no sessions, not on USB power
+// either. When it ends, Wi-Fi gets AFTER_FIND_MS to reach the internet:
+// every known network in range in turn, and one that lets the box on but
+// not out (neither the broker nor the update server answers within
+// INET_WAIT_MS) is left for the next. Through the first that works the
+// box sends what it can, asks the update server for a newer image (ota.h)
+// and, on battery, goes off once that is done -- 30 s at the most after
+// the last of it. On USB power it stays connected as before.
+const uint32_t AFTER_FIND_MS = 5 * 60000;
+const uint32_t INET_WAIT_MS = 20000;
+const uint32_t IDLE_OFF_MS = 30000;
+
+struct After {
+  bool on;
+  uint32_t at;              // the trip ended
+  uint32_t ip_at;           // this network gave an address; 0: none yet
+  uint32_t inet_at;         // the internet answered through it; 0: not yet
+  bool asked;               // the version check asked on this network
+};
+After g_after = {};
+bool g_quiet = false;       // the trip's radio silence is in force
+
+bool check_settled(void) {
+  const OtaCheck c = ota_check_state();
+  return c != OtaCheck::Asked && c != OtaCheck::Idle;
+}
+
+// The network now: is the internet reachable through it? Moves on to the
+// next network when it is not.
+bool after_net(uint32_t t) {
+  NetStatus ns;
+  net_status(&ns);
+  if (!ns.connected) {
+    g_after.ip_at = 0;
+    g_after.inet_at = 0;
+    g_after.asked = false;
+    return false;
+  }
+  if (!g_after.ip_at) g_after.ip_at = t ? t : 1;
+  if (!g_started && g_host[0]) start_client();   // the broker is one way to tell
+  if (!g_after.asked) {
+    ota_check_now();          // also the test of the way out, if there is a URL
+    g_after.asked = true;
+  }
+  if (g_after.inet_at) return true;
+  if (g_mqtt || ota_check_state() == OtaCheck::Online) {
+    g_after.inet_at = t ? t : 1;
+    net_internet_ok();
+    printf("[uplink] after the trip: online through %s (%s)\n", ns.ssid,
+           g_mqtt ? "the broker answered" : "the update server answered");
+    return true;
+  }
+  if (t - g_after.ip_at >= INET_WAIT_MS) {
+    printf("[uplink] after the trip: %s gives no internet in %lu s; the next network\n", ns.ssid,
+           (unsigned long)(INET_WAIT_MS / 1000));
+    stop_client();
+    net_skip_current();
+    g_after.ip_at = 0;
+    g_after.asked = false;
+  }
+  return false;
+}
+
+void quiet_for_trip(void);
+
 // ---- on battery: one session, then the radio off -----------------------
 
 struct Session {
@@ -659,6 +726,7 @@ void end_session(bool all_sent) {
                                                           : "server has not acknowledged",
          (unsigned long)(wait / 1000));
   g_ses = {};
+  g_after.on = false;
   pm_hold(Hold::Uplink, false);
   pm_no_light_sleep(false);
 }
@@ -680,14 +748,17 @@ void battery_pass(void) {
     trip_status(&ts);
     // Rows of finished trips, and while a trip runs its status, on the
     // upload schedule (which backs off when nobody answers).
-    const bool sched = (n || ts.active) && (!g_plan.next_at || (int32_t)(t - g_plan.next_at) >= 0);
+    // (A running trip never gets here: quiet_for_trip.)
+    const bool sched = n && (!g_plan.next_at || (int32_t)(t - g_plan.next_at) >= 0);
     const bool records = can && sched;
     const bool checkin = can && (!g_plan.checkin_at || (int32_t)(t - g_plan.checkin_at) >= 0);
     const bool urgent = can && ota_needs_broker();
-    if (!records && !checkin && !urgent) {
+    const bool after = g_after.on && net_configured();
+    if (!records && !checkin && !urgent && !after) {
+      g_after.on = false;
       stop_client();          // left over from USB power
-      net_want(false);
-      uint32_t at = (n || ts.active) ? g_plan.next_at : 0;
+      if (!debug_on()) net_want(false);
+      uint32_t at = n ? g_plan.next_at : 0;
       if (can && (!at || (int32_t)(g_plan.checkin_at - at) < 0)) at = g_plan.checkin_at;
       pm_next(Duty::Uplink, at);
       pm_done(Duty::Uplink);
@@ -704,8 +775,31 @@ void battery_pass(void) {
     pm_no_light_sleep(true);    // Wi-Fi and the broker, without naps in between
     net_want(true);
     printf("[uplink] session: %lu rows waiting%s\n", (unsigned long)n,
-           urgent ? ", a new image to confirm"
-           : !records ? " (check-in)" : !n ? " (trip status)" : "");
+           after ? " (the trip ended: up to 5 min to find the internet)"
+           : urgent ? ", a new image to confirm"
+           : !records ? " (check-in)" : "");
+  }
+
+  // After a trip: networks in turn until one reaches the internet, then the
+  // version check before the radio may go off.
+  bool after_done = true;
+  if (g_after.on) {
+    const bool inet = after_net(t);
+    if (!inet) {
+      if (ota_busy()) return;
+      if (t - g_after.at >= AFTER_FIND_MS) {
+        printf("[uplink] after the trip: no internet in %lu min\n", (unsigned long)(AFTER_FIND_MS / 60000));
+        end_session(false);
+      }
+      return;
+    }
+    after_done = check_settled();
+    // The broker out of reach though the internet is not: nothing more to
+    // do here once the check is in.
+    if (!g_mqtt && after_done && !ota_busy() && t - g_after.inet_at >= IDLE_OFF_MS) {
+      end_session(false);
+      return;
+    }
   }
 
   NetStatus ns;
@@ -734,7 +828,7 @@ void battery_pass(void) {
     }
     if (!f.on) {
       if (!pending()) {
-        if (t - g_ses.mqtt_at < SESSION_SETTLE_MS) return;
+        if (t - g_ses.mqtt_at < SESSION_SETTLE_MS || !after_done) return;
         end_session(true);
         return;
       }
@@ -742,7 +836,33 @@ void battery_pass(void) {
     }
   }
   if (ota_busy()) return;
-  if (t - g_ses.at >= SESSION_MAX_MS) end_session(false);
+  if (t - g_ses.at >= (g_after.on ? AFTER_FIND_MS : SESSION_MAX_MS)) end_session(false);
+}
+
+// The trip has started: off the broker and off the air at once, for as
+// long as it runs (on USB power too). A last status first if the broker
+// is there this instant, so the server knows why the box went quiet.
+void quiet_for_trip(void) {
+  if (!g_quiet) {
+    g_quiet = true;
+    if (g_mqtt) {
+      publish_status();
+      esp_mqtt_client_publish(g_client, t_online, "0", 1, 1, 1);
+      vTaskDelay(pdMS_TO_TICKS(150));
+    }
+    printf("[uplink] trip running: Wi-Fi off until it ends\n");
+  }
+  g_after.on = false;
+  if (g_ses.on) {
+    g_ses = {};
+    pm_hold(Hold::Uplink, false);
+    pm_no_light_sleep(false);
+  }
+  stop_client();
+  if (!debug_on()) net_want(false);     // the debug stream is a bench's choice
+  set_link(LINK_OFFLINE);
+  pm_next(Duty::Uplink, 0);
+  pm_done(Duty::Uplink);
 }
 
 volatile uint32_t g_passes = 0;
@@ -771,6 +891,20 @@ void task(void *) {
       pm_done(Duty::Uplink);
       continue;
     }
+    {
+      TripStatus ts;
+      trip_status(&ts);
+      if (ts.active) {
+        quiet_for_trip();
+        continue;
+      }
+      if (g_quiet) {          // it just ended
+        g_quiet = false;
+        g_after = {true, now_ms() ? now_ms() : 1, 0, 0, false};
+        printf("[uplink] trip over: Wi-Fi on, up to %lu min to reach the internet\n",
+               (unsigned long)(AFTER_FIND_MS / 60000));
+      }
+    }
     if (!pm_external_power()) {
       battery_pass();
       continue;
@@ -787,6 +921,13 @@ void task(void *) {
     NetStatus ns;
     net_status(&ns);
     if (!g_started && g_host[0] && ns.connected) start_client();
+    if (g_after.on) {
+      // Connected all along on USB; after a trip still the round of networks
+      // for one that reaches the internet, and the version check.
+      const uint32_t t = now_ms();
+      const bool inet = after_net(t);
+      if ((inet && check_settled()) || t - g_after.at >= AFTER_FIND_MS) g_after.on = false;
+    }
     set_link(g_mqtt ? LINK_ONLINE : ns.connected ? LINK_WIFI_ONLY : LINK_OFFLINE);
       if (!g_mqtt) continue;
     publish_ota();

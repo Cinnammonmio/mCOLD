@@ -62,6 +62,51 @@ void ota_outbox_sent(uint32_t serial);
 
 bool ota_set_base(const char *url);
 bool ota_get_base(char *out, size_t n);
+
+// ---- is there a newer image? (decided 2026-12-16) -------------------------
+//
+// After a trip, once Wi-Fi is up, the uplink asks: GET the check URL (NVS
+// "check"; without one, <base>/latest.json) for
+//   {"version":"0.7.1","file":"mCOLD_0.7.1.bin"}
+// and if that version is newer than the running one, the file is fetched
+// and installed at once, as if the server had named it. Any HTTP answer at
+// all also proves the network reaches the internet.
+enum class OtaCheck : uint8_t { Idle, Asked, Online, Failed, NoUrl };
+void ota_check_now(void);
+OtaCheck ota_check_state(void);
+// Empty or null: back to <base>/latest.json.
+bool ota_set_check(const char *url);
+bool ota_get_check(char *out, size_t n);    // the URL in use; false if none
+
+// ---- the image from the app, over BLE (decided 2026-12-16) -----------------
+//
+// The app has the signed .bin and sends it: OTA_BEGIN (size), the bytes on
+// the OTA_DATA characteristic as [u32 offset][data], OTA_END. The same
+// checks as a download (project, newer version, SHA-256, signature), then
+// a reboot on probation: the new image is kept once the broker answers or
+// the app connects again and passes AUTH, within OTA_VERIFY_BLE_MS.
+// Error codes are the protocol's (`err`), nullptr for none.
+const char *ota_ble_begin(uint32_t size, const char *version);
+// From the BLE host: one chunk. False if not taken (wrong offset, no room,
+// not receiving): the app goes on from the last `received` it was told.
+bool ota_ble_write(uint32_t offset, const uint8_t *data, size_t n);
+// Blocks until the image is checked: nullptr and the version, or an error
+// (`why` says more). On success the box reboots OTA_BLE_REBOOT_MS later.
+const char *ota_ble_end(char *version, size_t vn, char *why, size_t wn);
+bool ota_ble_abort(const char *why);        // true if one was running
+struct OtaBleState {
+  bool on;            // receiving
+  uint32_t size, received, written;
+  char failed[64];    // why the last one stopped, "" if it did not
+  uint32_t serial;    // changes with each of the above that matters
+};
+void ota_ble_state(OtaBleState *out);
+// The app passed AUTH over BLE: what an image the app installed proves
+// itself by.
+void ota_on_app_auth(void);
+
+static const uint32_t OTA_VERIFY_BLE_MS = 600000;
+static const uint32_t OTA_BLE_REBOOT_MS = 1500;
 void ota_print(void);
 // Bench: the next new image will not confirm itself, to watch a rollback.
 void ota_test_rollback(void);

@@ -38,6 +38,29 @@ To cut a release:
 
 P7, power: in progress.
 
+- **Radio around a trip, firmware check after it, OTA from the app**
+  (2026-12-16). `START_TRIP` drops the BLE link 0.5 s after the answer and
+  turns Wi-Fi off; for the whole trip neither Wi-Fi nor BLE advertising
+  comes on, on USB too (a tap still opens BLE). The server no longer gets
+  `status` during a trip. `STOP_TRIP` keeps the connected app (for
+  SEND_TRIPS) but stops advertising, and BLE goes off with no linger when
+  the app leaves. Then Wi-Fi has 5 minutes to find the internet: each
+  known network in range in turn, a network that joins but reaches
+  neither the broker nor the check URL in 20 s skipped for the next (a
+  skip list per round in `net.cpp`). With the internet the box GETs
+  `latest.json` (NVS `check`, else `<ota base>/latest.json`; console
+  `ota check [URL|clear]`) and installs a newer `version` by itself. On
+  battery Wi-Fi goes off 30 s after the work is done; on USB it stays.
+  The app can send a signed image over BLE: characteristic OTA_DATA
+  (0006), `OTA_BEGIN` / `OTA_END` / `OTA_ABORT` / `GET_OTA`, event `OTA`,
+  errors LOW_BATTERY, NOT_NEWER, IMAGE_INVALID, NO_MEMORY; the image is
+  checked as before (project, newer, SHA-256, signature) and confirmed by
+  the broker or by the app's AUTH within 10 minutes. Box 002: check found
+  dev.71 and installed it in 14 s; app OTA dev.71 -> 72 -> 73, 1.6 MB in
+  110 s each, both confirmed. Not yet tried on the box: the battery path
+  and skipping a network with no internet. `docs/OTA.md`,
+  `docs/app/ble-protocol.md` 0.7. 0.7.0-dev.71 .. dev.73.
+
 - **Trips pushed to the app over BLE** (2026-12-16): a box with no Wi-Fi
   hands its unsent trips to the app itself. After AUTH, offline and with a
   finished trip the server lacks, it sends event `TRIPS_PENDING`; on the new

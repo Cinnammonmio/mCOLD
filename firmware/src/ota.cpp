@@ -1,7 +1,11 @@
 #include "ota.h"
 
+#include <cJSON.h>
 #include <ctype.h>
 #include <esp_app_desc.h>
+#include <esp_heap_caps.h>
+#include <esp_image_format.h>
+#include <esp_timer.h>
 #include <esp_attr.h>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
@@ -10,6 +14,7 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/stream_buffer.h>
 #include <nvs.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -62,6 +67,38 @@ struct Tries {
   uint8_t n;
 };
 RTC_DATA_ATTR Tries g_tries;
+
+// The version check (ota.h): asked by the uplink, run by the task.
+volatile OtaCheck g_check = OtaCheck::Idle;
+volatile bool g_check_req = false;
+char g_latest[32] = "";              // what the update server said is newest
+
+// The image from the app over BLE (ota.h). The BLE host puts the chunks
+// into a stream buffer; this module's task writes them to flash and does
+// everything else with the OTA handle, so only one task ever touches it.
+const size_t BLE_BUF = 32768;
+struct BleRx {
+  volatile bool on;
+  volatile bool end_req, abort_req;
+  volatile bool done;                // end or abort handled; result below
+  uint32_t size;
+  volatile uint32_t received;        // taken from the app, in order
+  volatile uint32_t written;         // on flash
+  esp_ota_handle_t h;
+  const esp_partition_t *part;
+  uint8_t head[sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) +
+               sizeof(esp_app_desc_t)];
+  bool head_ok;
+  char ver[32];
+  const char *err;                   // the result's error code; nullptr: none
+  char why[64];
+};
+BleRx g_ble = {};
+StreamBufferHandle_t g_sb = nullptr;
+char g_ble_failed[64] = "";
+volatile uint32_t g_ble_serial = 0;
+bool g_via_ble = false;              // this pending image came from the app
+volatile bool g_app_auth = false;
 
 // ---- NVS ---------------------------------------------------------------
 
@@ -357,6 +394,205 @@ void run(const Request &r) {
   esp_restart();
 }
 
+// ---- the version check -----------------------------------------------------
+
+bool check_url(char *url, size_t n) {
+  if (get_str("check", url, n)) return true;
+  char base[128];
+  if (!get_str("base", base, sizeof(base))) return false;
+  const size_t bl = strlen(base);
+  snprintf(url, n, "%s%slatest.json", base, bl && base[bl - 1] == '/' ? "" : "/");
+  return true;
+}
+
+// GET the check URL; a newer version named there is installed at once.
+void run_check(void) {
+  char url[200];
+  if (!check_url(url, sizeof(url))) {
+    printf("[ota] check: no URL (ota check URL, or ota base URL)\n");
+    g_check = OtaCheck::NoUrl;
+    return;
+  }
+  printf("[ota] check: %s\n", url);
+  esp_http_client_config_t hc = {};
+  hc.url = url;
+  hc.crt_bundle_attach = esp_crt_bundle_attach;
+  hc.timeout_ms = 10000;
+  esp_http_client_handle_t c = esp_http_client_init(&hc);
+  if (!c) {
+    g_check = OtaCheck::Failed;
+    return;
+  }
+  char body[512];
+  int got = 0, status = 0;
+  if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
+    status = esp_http_client_get_status_code(c);
+    for (int k; got < (int)sizeof(body) - 1 &&
+                (k = esp_http_client_read(c, body + got, sizeof(body) - 1 - got)) > 0;) {
+      got += k;
+    }
+  }
+  esp_http_client_cleanup(c);
+  body[got] = 0;
+  if (!status) {
+    printf("[ota] check: no answer\n");
+    g_check = OtaCheck::Failed;
+    return;
+  }
+  // An answer of any kind came back from outside: the network is online.
+  cJSON *j = status == 200 ? cJSON_Parse(body) : nullptr;
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
+  const cJSON *f = cJSON_GetObjectItemCaseSensitive(j, "file");
+  if (!cJSON_IsString(v) || !cJSON_IsString(f)) {
+    printf("[ota] check: HTTP %d, no {version, file} in the answer\n", status);
+    cJSON_Delete(j);
+    g_check = OtaCheck::Online;
+    return;
+  }
+  snprintf(g_latest, sizeof(g_latest), "%s", v->valuestring);
+  Request r = {true, true, false, ""};
+  snprintf(r.name, sizeof(r.name), "%s", f->valuestring);
+  cJSON_Delete(j);
+  const bool newer = vercmp(g_latest, running_version()) > 0;
+  say(false, "{\"state\":\"checked\",\"latest\":\"%s\",\"running\":\"%s\",\"newer\":%s}", g_latest,
+      running_version(), newer ? "true" : "false");
+  if (!newer) {
+    g_check = OtaCheck::Online;
+    return;
+  }
+  char done[sizeof(r.name)];
+  if (get_str("done", done, sizeof(done)) && !strcmp(done, r.name)) {
+    printf("[ota] check: %s was settled before; not again\n", r.name);
+    g_check = OtaCheck::Online;
+    return;
+  }
+  // Busy before the check reads as done, so the uplink keeps the radio up.
+  g_busy = true;
+  g_check = OtaCheck::Online;
+  run(r);
+  finish_busy();      // run() returned: deferred or failed (it reboots on success)
+}
+
+// ---- the image from the app --------------------------------------------------
+
+void ble_cleanup(void) {
+  g_ble.on = false;
+  if (g_sb) {
+    vStreamBufferDeleteWithCaps(g_sb);
+    g_sb = nullptr;
+  }
+  finish_busy();
+}
+
+void ble_fail(const char *err, const char *why) {
+  if (g_ble.h) esp_ota_abort(g_ble.h);
+  g_ble.h = 0;
+  g_ble.err = err;
+  snprintf(g_ble.why, sizeof(g_ble.why), "%s", why);
+  snprintf(g_ble_failed, sizeof(g_ble_failed), "%s", why);
+  g_ble_serial = g_ble_serial + 1;
+  say(true, "{\"via\":\"app\",\"state\":\"failed\",\"reason\":\"%s\"}", why);
+  set_state("from the app: failed: %s", why);
+  ble_cleanup();
+}
+
+// Chunks to flash, and the header checked as soon as it is in.
+void ble_drain(void) {
+  static uint8_t buf[4096];
+  for (;;) {
+    const size_t n = xStreamBufferReceive(g_sb, buf, sizeof(buf), 0);
+    if (!n) return;
+    const uint32_t w = g_ble.written;
+    if (w < sizeof(g_ble.head)) {
+      const size_t k = n < sizeof(g_ble.head) - w ? n : sizeof(g_ble.head) - w;
+      memcpy(g_ble.head + w, buf, k);
+    }
+    if (esp_ota_write(g_ble.h, buf, n) != ESP_OK) {
+      ble_fail("FLASH", "flash write failed");
+      return;
+    }
+    g_ble.written = w + n;
+    if (!g_ble.head_ok && g_ble.written >= sizeof(g_ble.head)) {
+      esp_app_desc_t d;
+      memcpy(&d, g_ble.head + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), sizeof(d));
+      d.version[sizeof(d.version) - 1] = 0;
+      d.project_name[sizeof(d.project_name) - 1] = 0;
+      const esp_app_desc_t *me = esp_app_get_description();
+      if (d.magic_word != ESP_APP_DESC_MAGIC_WORD ||
+          strncmp(d.project_name, me->project_name, sizeof(d.project_name))) {
+        ble_fail("IMAGE_INVALID", "not an mCOLD image");
+        return;
+      }
+      if (vercmp(d.version, me->version) <= 0) {
+        ble_fail("NOT_NEWER", "not newer than the running firmware");
+        return;
+      }
+      snprintf(g_ble.ver, sizeof(g_ble.ver), "%s", d.version);
+      g_ble.head_ok = true;
+      printf("[ota] from the app: %s %s\n", d.project_name, d.version);
+    }
+  }
+}
+
+void ble_end(void) {
+  ble_drain();
+  if (!g_ble.on) return;                       // failed while draining
+  if (g_ble.written != g_ble.size || !g_ble.head_ok) {
+    g_ble.err = "BAD_ARGS";
+    snprintf(g_ble.why, sizeof(g_ble.why), "%lu of %lu bytes", (unsigned long)g_ble.written,
+             (unsigned long)g_ble.size);
+    return;                                    // still receiving: the app may send the rest
+  }
+  set_state("from the app: checking %s", g_ble.ver);
+  const esp_err_t e = esp_ota_end(g_ble.h);    // SHA-256 and signature
+  g_ble.h = 0;
+  if (e != ESP_OK) {
+    ble_fail("IMAGE_INVALID", e == ESP_ERR_OTA_VALIDATE_FAILED ? "image check failed (signature or SHA-256)"
+                                                               : esp_err_to_name(e));
+    return;
+  }
+  if (esp_ota_set_boot_partition(g_ble.part) != ESP_OK) {
+    ble_fail("FLASH", "cannot switch the boot slot");
+    return;
+  }
+  put_str("from", running_version());
+  put_str("to", g_ble.ver);
+  put_str("via", "ble");
+  say(true, "{\"ver\":\"%s\",\"via\":\"app\",\"state\":\"rebooting\",\"from\":\"%s\"}", g_ble.ver,
+      running_version());
+  set_state("from the app: rebooting into %s", g_ble.ver);
+  g_ble.err = nullptr;
+  g_ble.on = false;
+  g_ble_serial = g_ble_serial + 1;
+  esp_timer_create_args_t a = {};
+  a.callback = [](void *) { esp_restart(); };
+  a.name = "ota_reboot";
+  esp_timer_handle_t t;
+  if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_once(t, OTA_BLE_REBOOT_MS * 1000ULL);
+}
+
+void ble_pass(void) {
+  if (g_ble.abort_req) {
+    if (g_ble.h) esp_ota_abort(g_ble.h);
+    g_ble.h = 0;
+    g_ble.abort_req = false;
+    snprintf(g_ble_failed, sizeof(g_ble_failed), "%s", g_ble.why);
+    g_ble_serial = g_ble_serial + 1;
+    say(false, "{\"via\":\"app\",\"state\":\"aborted\",\"reason\":\"%s\"}", g_ble.why);
+    set_state("from the app: aborted: %s", g_ble.why);
+    ble_cleanup();
+    g_ble.done = true;
+    return;
+  }
+  if (g_ble.end_req) {
+    g_ble.end_req = false;
+    ble_end();
+    g_ble.done = true;
+    return;
+  }
+  ble_drain();
+}
+
 void confirm(void) {
   char from[32];
   get_str("from", from, sizeof(from));
@@ -368,16 +604,21 @@ void confirm(void) {
   pm_hold(Hold::Ota, false);
   put_str("from", nullptr);
   put_str("to", nullptr);
+  put_str("via", nullptr);
   say(true, "{\"ver\":\"%s\",\"state\":\"ok\",\"from\":\"%s\"}", running_version(), from);
   set_state("idle; %s confirmed", running_version());
 }
 
 void task(void *) {
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(g_pending ? 1000 : LOOK_MS));
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(g_ble.on ? 20 : g_pending ? 1000 : LOOK_MS));
 
+    if (g_ble.on || g_ble.end_req || g_ble.abort_req) {
+      ble_pass();
+      continue;
+    }
     if (g_pending) {
-      if (g_connected && !g_no_confirm) {
+      if ((g_connected || (g_via_ble && g_app_auth)) && !g_no_confirm) {
         confirm();
       } else if ((int32_t)(mono_ms() - g_verify_by) >= 0) {
         printf("[ota] this image never reached the broker: back to the last one\n");
@@ -387,6 +628,12 @@ void task(void *) {
       continue;
     }
     g_connected = false;
+
+    if (g_check_req) {
+      g_check_req = false;
+      run_check();
+      continue;
+    }
 
     Request r;
     portENTER_CRITICAL(&g_mux);
@@ -423,16 +670,23 @@ void ota_start(void) {
     // a deep-sleep wake runs the bootloader, which takes a still-pending
     // image for one that failed and goes back.
     g_pending = true;
-    g_verify_by = mono_ms() + OTA_VERIFY_MS;
-    pm_hold(Hold::Ota, true);
     char t[4];
+    // From the app: the box may have no Wi-Fi at all, so the app passing
+    // AUTH again (a tap, BLE, the tag's key) proves it too, and the person
+    // gets longer to tap.
+    g_via_ble = get_str("via", t, sizeof(t)) && !strcmp(t, "ble");
+    const uint32_t window = g_via_ble ? OTA_VERIFY_BLE_MS : OTA_VERIFY_MS;
+    g_verify_by = mono_ms() + window;
+    pm_hold(Hold::Ota, true);
     if (get_str("noconfirm", t, sizeof(t))) {
       g_no_confirm = true;
       put_str("noconfirm", nullptr);
     }
     printf("[ota] new image %s on %s: %s within %lu s\n", running_version(), run->label,
-           g_no_confirm ? "bench rollback test, will NOT confirm" : "confirms itself on reaching the broker",
-           (unsigned long)(OTA_VERIFY_MS / 1000));
+           g_no_confirm ? "bench rollback test, will NOT confirm"
+           : g_via_ble  ? "confirms itself on reaching the broker or on the app's AUTH"
+                        : "confirms itself on reaching the broker",
+           (unsigned long)(window / 1000));
     set_state("new image, waiting for the broker");
   } else if (updating) {
     if (strcmp(to, running_version())) {
@@ -443,6 +697,7 @@ void ota_start(void) {
     }
     put_str("from", nullptr);
     put_str("to", nullptr);
+    put_str("via", nullptr);
   }
   xTaskCreatePinnedToCore(task, "ota", 8192, nullptr, 2, &g_task, 0);
 }
@@ -525,9 +780,15 @@ void ota_print(void) {
   printf("  running %s on %s (%s); updates go to %s\n", running_version(), run ? run->label : "?", sn,
          next ? next->label : "?");
   printf("  base    %s\n", base[0] ? base : "(none: ota base URL)");
+  char chk[200];
+  const bool own = get_str("check", chk, sizeof(chk));
+  if (!own && !check_url(chk, sizeof(chk))) chk[0] = 0;
+  static const char *const CHK[] = {"not yet", "asked", "online", "no answer", "no URL"};
+  printf("  check   %s%s; last: %s%s%s\n", chk[0] ? chk : "(none)", own ? "" : chk[0] ? " (from base)" : "",
+         CHK[(int)g_check], g_latest[0] ? ", newest " : "", g_latest);
   printf("  state   %s\n", g_state);
   if (g_pending) {
-    printf("  confirm by reaching the broker in %ld s%s\n",
+    printf("  confirm by reaching the broker%s in %ld s%s\n", g_via_ble ? " or the app's AUTH" : "",
            (long)((int32_t)(g_verify_by - mono_ms()) / 1000), g_no_confirm ? " (bench: will not)" : "");
   }
   if (want[0]) printf("  waiting %s\n", want);
@@ -538,3 +799,123 @@ void ota_print(void) {
 }
 
 void ota_test_rollback(void) { put_str("noconfirm", "1"); }
+
+// ---- the version check -------------------------------------------------------
+
+void ota_check_now(void) {
+  if (g_check == OtaCheck::Asked) return;
+  g_check = OtaCheck::Asked;
+  g_check_req = true;
+  if (g_task) xTaskNotifyGive(g_task);
+}
+
+OtaCheck ota_check_state(void) { return g_check; }
+
+bool ota_set_check(const char *url) {
+  if (!url || !*url) {
+    put_str("check", nullptr);
+    return true;
+  }
+  if ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) || strlen(url) >= 160) return false;
+  put_str("check", url);
+  return true;
+}
+
+bool ota_get_check(char *out, size_t n) { return check_url(out, n); }
+
+// ---- the image from the app ----------------------------------------------------
+
+const char *ota_ble_begin(uint32_t size, const char *version) {
+  if (g_busy || g_pending || g_ble.on || g_req.on) return "BUSY";
+  const char *why = why_not_now();
+  if (why) return !strcmp(why, "trip") ? "ALREADY_ACTIVE" : "LOW_BATTERY";
+  if (version && *version && vercmp(version, running_version()) <= 0) return "NOT_NEWER";
+  const esp_partition_t *part = esp_ota_get_next_update_partition(nullptr);
+  if (!part || !size || size > part->size) return "BAD_ARGS";
+  g_sb = xStreamBufferCreateWithCaps(BLE_BUF, 1, MALLOC_CAP_SPIRAM);
+  if (!g_sb) return "NO_MEMORY";
+  esp_ota_handle_t h = 0;
+  // Sequential: each sector erased as it is reached, not the whole slot
+  // first (seconds the app would wait for an answer).
+  if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK) {
+    vStreamBufferDeleteWithCaps(g_sb);
+    g_sb = nullptr;
+    return "FLASH";
+  }
+  g_busy = true;
+  pm_hold(Hold::Ota, true);
+  pm_no_light_sleep(true);
+  g_ble.end_req = false;
+  g_ble.abort_req = false;
+  g_ble.done = false;
+  g_ble.size = size;
+  g_ble.received = 0;
+  g_ble.written = 0;
+  g_ble.h = h;
+  g_ble.part = part;
+  g_ble.head_ok = false;
+  g_ble.ver[0] = 0;
+  g_ble.err = nullptr;
+  g_ble.why[0] = 0;
+  g_ble_failed[0] = 0;
+  g_ble.on = true;
+  g_ble_serial = g_ble_serial + 1;
+  say(false, "{\"via\":\"app\",\"state\":\"receiving\",\"size\":%lu}", (unsigned long)size);
+  set_state("from the app: receiving %lu bytes", (unsigned long)size);
+  if (g_task) xTaskNotifyGive(g_task);
+  return nullptr;
+}
+
+bool ota_ble_write(uint32_t offset, const uint8_t *data, size_t n) {
+  if (!g_ble.on || g_ble.end_req || g_ble.abort_req || !g_sb) return false;
+  if (offset != g_ble.received || !n || offset + n > g_ble.size) return false;
+  if (xStreamBufferSpacesAvailable(g_sb) < n) return false;
+  if (xStreamBufferSend(g_sb, data, n, 0) != n) return false;
+  g_ble.received = offset + n;
+  if (g_task) xTaskNotifyGive(g_task);
+  return true;
+}
+
+// Hands the request to the task and waits for it: the handle is the task's.
+static void ble_request(volatile bool *flag, uint32_t wait_ms) {
+  g_ble.done = false;
+  *flag = true;
+  if (g_task) xTaskNotifyGive(g_task);
+  for (uint32_t t = 0; !g_ble.done && t < wait_ms; t += 20) vTaskDelay(pdMS_TO_TICKS(20));
+}
+
+const char *ota_ble_end(char *version, size_t vn, char *why, size_t wn) {
+  if (!g_ble.on) {
+    snprintf(why, wn, "%s", g_ble_failed[0] ? g_ble_failed : "nothing being received");
+    return "NOT_ACTIVE";
+  }
+  ble_request(&g_ble.end_req, 30000);
+  if (!g_ble.done) {
+    snprintf(why, wn, "the check took too long");
+    return "FLASH";
+  }
+  snprintf(version, vn, "%s", g_ble.ver);
+  snprintf(why, wn, "%s", g_ble.why);
+  return g_ble.err;
+}
+
+bool ota_ble_abort(const char *why) {
+  if (!g_ble.on) return false;
+  snprintf(g_ble.why, sizeof(g_ble.why), "%s", why ? why : "aborted");
+  ble_request(&g_ble.abort_req, 5000);
+  return true;
+}
+
+void ota_ble_state(OtaBleState *out) {
+  out->on = g_ble.on;
+  out->size = g_ble.size;
+  out->received = g_ble.received;
+  out->written = g_ble.written;
+  snprintf(out->failed, sizeof(out->failed), "%s", g_ble_failed);
+  out->serial = g_ble_serial;
+}
+
+void ota_on_app_auth(void) {
+  g_app_auth = true;
+  if (g_task) xTaskNotifyGive(g_task);
+}

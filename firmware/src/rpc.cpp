@@ -34,6 +34,7 @@
 #include "uplink.h"
 #include "factory.h"
 #include "ble.h"
+#include "ota.h"
 
 namespace {
 
@@ -172,6 +173,7 @@ cJSON *c_auth(uint32_t id, const cJSON *req, RpcSession *s) {
     return fail(id, "NOT_AUTHORIZED", "tap the box again and retry");
   }
   s->authorized = true;
+  if (s->ble) ota_on_app_auth();     // what an image from the app proves itself by
   return ok(id);
 }
 
@@ -736,6 +738,73 @@ cJSON *c_send_cancel(uint32_t id, const cJSON *, RpcSession *) {
   return o;
 }
 
+// ---- firmware from the app (ota.h, decided 2026-12-16) ----------------------
+
+const char *ota_err_msg(const char *e) {
+  if (!strcmp(e, "BUSY")) return "an update is already under way";
+  if (!strcmp(e, "ALREADY_ACTIVE")) return "a trip is running: not during a trip";
+  if (!strcmp(e, "LOW_BATTERY")) return "battery under 30 %: charge it, or plug in USB";
+  if (!strcmp(e, "NOT_NEWER")) return "not newer than the running firmware";
+  if (!strcmp(e, "BAD_ARGS")) return "size: 1 .. the update slot's size";
+  if (!strcmp(e, "NO_MEMORY")) return "no memory for the receive buffer";
+  return "flash";
+}
+
+cJSON *c_ota_begin(uint32_t id, const cJSON *req, RpcSession *s) {
+  if (!s || !s->ble) return fail(id, "NOT_SUPPORTED", "over BLE only");
+  double size = 0;
+  if (!get_num(req, "size", &size) || size < 1 || size > 16e6) return fail(id, "BAD_ARGS", "size (bytes)");
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(req, "version");
+  const char *e = ota_ble_begin((uint32_t)size, cJSON_IsString(v) ? v->valuestring : nullptr);
+  if (e) return fail(id, e, ota_err_msg(e));
+  BleStatus b;
+  ble_status(&b);
+  cJSON *o = ok(id);
+  cJSON_AddStringToObject(o, "running", esp_app_get_description()->version);
+  // A write is [u32 offset][data] in one ATT write of MTU - 3 bytes.
+  cJSON_AddNumberToObject(o, "chunk", b.mtu > 7 ? b.mtu - 3 - 4 : 16);
+  cJSON_AddNumberToObject(o, "window", 16384);
+  return o;
+}
+
+cJSON *c_ota_end(uint32_t id, const cJSON *, RpcSession *s) {
+  if (!s || !s->ble) return fail(id, "NOT_SUPPORTED", "over BLE only");
+  char ver[32] = "", why[64] = "";
+  const char *e = ota_ble_end(ver, sizeof(ver), why, sizeof(why));
+  if (e) {
+    cJSON *o = fail(id, e, why);
+    OtaBleState st;
+    ota_ble_state(&st);
+    if (st.on) cJSON_AddNumberToObject(o, "received", st.received);
+    return o;
+  }
+  cJSON *o = ok(id);
+  cJSON_AddStringToObject(o, "version", ver);
+  cJSON_AddStringToObject(o, "from", esp_app_get_description()->version);
+  cJSON_AddNumberToObject(o, "reboot_ms", OTA_BLE_REBOOT_MS);
+  return o;
+}
+
+cJSON *c_ota_abort(uint32_t id, const cJSON *, RpcSession *) {
+  cJSON *o = ok(id);
+  cJSON_AddBoolToObject(o, "aborted", ota_ble_abort("the app aborted"));
+  return o;
+}
+
+cJSON *c_get_ota(uint32_t id, const cJSON *, RpcSession *) {
+  cJSON *o = ok(id);
+  cJSON_AddStringToObject(o, "running", esp_app_get_description()->version);
+  OtaBleState st;
+  ota_ble_state(&st);
+  cJSON_AddBoolToObject(o, "receiving", st.on);
+  if (st.on) {
+    cJSON_AddNumberToObject(o, "received", st.received);
+    cJSON_AddNumberToObject(o, "size", st.size);
+  }
+  if (st.failed[0]) cJSON_AddStringToObject(o, "last_failed", st.failed);
+  return o;
+}
+
 cJSON *c_storage(uint32_t id, const cJSON *, RpcSession *) {
   LogStats s;
   flashlog_stats(&s);
@@ -968,6 +1037,10 @@ const Cmd CMDS[] = {
     {"READ_LOG_CHUNK", false, c_read_log},
     {"SEND_TRIPS", true, c_send_trips},
     {"SEND_TRIPS_CANCEL", true, c_send_cancel},
+    {"OTA_BEGIN", true, c_ota_begin},
+    {"OTA_END", true, c_ota_end},
+    {"OTA_ABORT", true, c_ota_abort},
+    {"GET_OTA", false, c_get_ota},
     {"GET_STORAGE_STATUS", false, c_storage},
     {"SELF_TEST", false, c_self_test},
     {"REBOOT", true, c_reboot},

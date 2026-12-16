@@ -31,6 +31,7 @@ void ble_store_config_init(void);
 #include "net.h"
 #include "rxlog.h"
 #include "flashlog.h"
+#include "ota.h"
 #include <mbedtls/base64.h>
 
 namespace {
@@ -49,10 +50,10 @@ ble_uuid128_t uuid(uint16_t n) {
   return u;
 }
 
-ble_uuid128_t U_SVC, U_INFO, U_STATUS, U_CMD, U_RSP, U_EVT;
-enum Chr : uintptr_t { C_INFO = 1, C_STATUS, C_CMD, C_RSP, C_EVT };
+ble_uuid128_t U_SVC, U_INFO, U_STATUS, U_CMD, U_RSP, U_EVT, U_OTA;
+enum Chr : uintptr_t { C_INFO = 1, C_STATUS, C_CMD, C_RSP, C_EVT, C_OTA };
 
-ble_gatt_chr_def g_chrs[6];
+ble_gatt_chr_def g_chrs[7];
 ble_gatt_svc_def g_svcs[2];
 uint16_t h_status, h_rsp, h_evt;
 
@@ -72,6 +73,12 @@ volatile uint32_t g_window_until = 0;
 volatile bool g_dropped = false;
 volatile uint32_t g_requests = 0;
 volatile bool g_sub_status = false, g_sub_rsp = false, g_sub_evt = false;
+// Around a trip (decided 2026-12-16): from its start, and from its end, the
+// box does not advertise and does not linger after a phone leaves; only a
+// tap opens BLE again. At the start the phone is let go as well, once the
+// answer is out (g_drop_at); at the end it may stay, to send the trip.
+volatile bool g_quiet = false;
+uint32_t g_drop_at = 0;
 
 // The one connection's protocol session: its AUTH nonce and whether it
 // has proved it read the key from the NFC tag.
@@ -157,6 +164,20 @@ int on_access(uint16_t conn, uint16_t, ble_gatt_access_ctxt *ctxt, void *arg) {
     const int rc = os_mbuf_append(ctxt->om, s, strlen(s));
     free(s);
     return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+
+  // The image from the app (ota.h): [u32 offset, little-endian][bytes].
+  // Not taken (wrong offset, no room): an error the app sees on a write
+  // with response; without one it goes on from the last `received`.
+  if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR && which == C_OTA) {
+    if (conn != g_conn || !g_session.authorized) return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+    uint8_t buf[260];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &len) != 0 || len < 5) {
+      return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    const uint32_t off = buf[0] | (buf[1] << 8) | (buf[2] << 16) | ((uint32_t)buf[3] << 24);
+    return ota_ble_write(off, buf + 4, len - 4) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
   }
 
   if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR && which == C_CMD) {
@@ -264,9 +285,10 @@ int on_gap(ble_gap_event *ev, void *) {
       // back, then no advertising -- on external power too -- until the
       // next tap opens a window. The window is cut to that, not only
       // extended.
-      g_window_until = now_ms() + BLE_AFTER_DROP_MS;
-      if (!g_window_until) g_window_until = 1;
+      g_window_until = g_quiet ? 0 : now_ms() + BLE_AFTER_DROP_MS;
+      if (!g_quiet && !g_window_until) g_window_until = 1;
       g_dropped = true;
+      g_drop_at = 0;
       break;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -593,6 +615,48 @@ void push_pending(bool trip_stopped) {
   send_event(o);
 }
 
+// An image from the app (ota.h), as it comes in: one event per 4 KB taken
+// or every half second, and one when it stops.
+//   {"ev":"OTA","state":"receiving","received":16384,"size":1642496,"pct":0}
+//   {"ev":"OTA","state":"failed","reason":"not newer than the running firmware"}
+void push_ota(void) {
+  static uint32_t serial = 0, sent = 0, at = 0;
+  static bool was_on = false;
+  OtaBleState o;
+  ota_ble_state(&o);
+  if (g_conn == BLE_HS_CONN_HANDLE_NONE || !g_sub_evt) {
+    serial = o.serial;
+    was_on = o.on;
+    return;
+  }
+  const uint32_t t = now_ms();
+  const bool news = o.serial != serial;
+  const bool moved = o.on && o.received != sent && (o.received - sent >= 4096 || t - at >= 500 ||
+                                                    o.received == o.size);
+  if (!news && !moved) return;
+  cJSON *e = cJSON_CreateObject();
+  cJSON_AddStringToObject(e, "ev", "OTA");
+  if (o.on) {
+    cJSON_AddStringToObject(e, "state", "receiving");
+    cJSON_AddNumberToObject(e, "received", o.received);
+    cJSON_AddNumberToObject(e, "size", o.size);
+    cJSON_AddNumberToObject(e, "pct", o.size ? (int)((uint64_t)o.received * 100 / o.size) : 0);
+  } else if (was_on && o.failed[0]) {
+    cJSON_AddStringToObject(e, "state", "failed");
+    cJSON_AddStringToObject(e, "reason", o.failed);
+  } else {
+    cJSON_Delete(e);
+    serial = o.serial;
+    was_on = o.on;
+    return;
+  }
+  send_event(e);
+  serial = o.serial;
+  was_on = o.on;
+  sent = o.received;
+  at = t;
+}
+
 void worker(void *) {
   TripStatus prev;
   trip_status(&prev);
@@ -637,15 +701,39 @@ void worker(void *) {
       }
     }
     const bool stopped = !s.active && prev.active;
+    const bool started = s.active && !prev.active;
+    // Around a trip: quiet from its start and from its end (g_quiet).
+    if (started || stopped) {
+      g_quiet = true;
+      g_window_until = 0;
+      g_dropped = true;
+      if (started && g_conn != BLE_HS_CONN_HANDLE_NONE) {
+        g_drop_at = now_ms() + 500;          // the answer and TRIP_START first
+        if (!g_drop_at) g_drop_at = 1;
+      }
+      printf("[ble] trip %s: no advertising%s; a tap opens BLE again\n", started ? "started" : "ended",
+             started ? ", the phone let go" : "");
+    }
+    if (g_drop_at && (int32_t)(now_ms() - g_drop_at) >= 0) {
+      g_drop_at = 0;
+      if (g_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(g_conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    // An image half sent by an app that has gone: start again next time.
+    if (g_conn == BLE_HS_CONN_HANDLE_NONE) {
+      OtaBleState o;
+      ota_ble_state(&o);
+      if (o.on) ota_ble_abort("the app disconnected");
+    }
     prev = s;
     push_settings();
     push_wifi();
     push_pending(stopped);
+    push_ota();
     send_step();
 
     // Advertise only with a reason: a tap's window, or external power.
     const bool want = g_up && g_enabled && g_conn == BLE_HS_CONN_HANDLE_NONE &&
-                      ((external_power() && !g_dropped) || window_open());
+                      ((external_power() && !g_dropped && !g_quiet && !s.active) || window_open());
     if (want) advertise();
     else if (g_adv) stop_advertising();
     // Asleep, the radio is off and no phone can reach the box.
@@ -708,6 +796,7 @@ bool stack_up(void) {
   U_CMD = uuid(0x0003);
   U_RSP = uuid(0x0004);
   U_EVT = uuid(0x0005);
+  U_OTA = uuid(0x0006);
 
   memset(g_chrs, 0, sizeof(g_chrs));
   g_chrs[0].uuid = &U_INFO.u;
@@ -734,6 +823,10 @@ bool stack_up(void) {
   g_chrs[4].arg = (void *)C_EVT;
   g_chrs[4].flags = BLE_GATT_CHR_F_NOTIFY;
   g_chrs[4].val_handle = &h_evt;
+  g_chrs[5].uuid = &U_OTA.u;
+  g_chrs[5].access_cb = on_access;
+  g_chrs[5].arg = (void *)C_OTA;
+  g_chrs[5].flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP;
 
   memset(g_svcs, 0, sizeof(g_svcs));
   g_svcs[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
@@ -756,6 +849,7 @@ bool stack_up(void) {
 
 void ble_window(uint32_t ms) {
   g_dropped = false;      // a tap: BLE is wanted again
+  g_quiet = false;        // also during a trip, and after one
   const uint32_t until = now_ms() + ms;
   if ((int32_t)(until - g_window_until) > 0) g_window_until = until;
   // At once, not at the worker's next pass: the tap that opened the

@@ -57,6 +57,7 @@ One primary service. All UUIDs share the base
 | `d2a50003-…` | COMMAND | write | open; what a request may do depends on AUTH |
 | `d2a50004-…` | RESPONSE | notify | open |
 | `d2a50005-…` | EVENT | notify | open |
+| `d2a50006-…` | OTA_DATA | write, write without response | AUTH and `OTA_BEGIN` first; `[u32 offset LE][bytes]` (`docs/OTA.md` section 5) |
 
 - **INFO** is the `GET_INFO` result (section 4), so an app can check the
   protocol version before sending anything.
@@ -385,8 +386,21 @@ the broker answers again.
 
 ### On battery: sessions, not a connection
 
-On battery the box sleeps between samples and Wi-Fi is off. While a trip
-runs, or rows of a finished one are waiting, it connects for a **session**
+**No radio during a trip (0.7.0-dev.71):** from `START_TRIP` to
+`STOP_TRIP` Wi-Fi is off and BLE does not advertise, on battery and on
+USB alike (a tap still opens BLE). `START_TRIP` over BLE drops the app
+0.5 s after the answer. If the broker is up at the start, a last `status`
+(`trip.active: true`) and `"0"` on `online` go first. After `STOP_TRIP`
+the connected app may stay (SEND_TRIPS), advertising stops, and BLE goes
+off when the app leaves. Wi-Fi then has **5 minutes** to find the
+internet: every known network in range, strongest first; a network
+that joins but reaches neither the broker nor the check URL within 20 s
+is skipped for the next. With the internet: `status`, rows, and the
+firmware check (below). On battery the radio goes off 30 s after the
+work is done, or at the 5 minutes; on USB it stays up.
+
+On battery the box sleeps between samples and Wi-Fi is off. While rows
+of a finished trip are waiting, it connects for a **session**
 once per `upload_period_s`
 (default 300 s, one sample period): Wi-Fi up, broker connect, `status`,
 batches, then `"0"` on `online` and a clean disconnect. Inside a session
@@ -451,6 +465,22 @@ It waits (`deferred`) while a trip runs or the battery is under 30 %,
 and goes ahead by itself once both allow. On battery with nothing to
 send it still checks in every 6 hours, so a box between trips sees a
 firmware message too.
+
+**Check after a trip (0.7.0-dev.71).** Once the internet is found after
+a trip, the box GETs a check URL once per network: NVS `check` (console
+`ota check URL`), else `<base>/latest.json`. The answer is
+`{"version":"0.7.1","file":"mCOLD_0.7.1.bin"}`; a newer `version` is
+downloaded and installed as above, and `{"state":"checked","latest",
+"running","newer"}` goes to `ota/state`. Any HTTP answer, a 404 too,
+counts as internet. The path is still the server team's to name.
+
+**From the app over BLE (0.7.0-dev.71).** `OTA_BEGIN` (size, version) ✎,
+then `[u32 offset][bytes]` writes on OTA_DATA within a 16 KB window
+paced by `OTA` events, then `OTA_END` ✎ (checks, then reboots in 1.5 s);
+`OTA_ABORT` ✎, `GET_OTA`. The new image is confirmed by the broker or by
+the app's AUTH within 10 minutes. `ota/state` carries `"via":"app"`.
+Measured: 1.6 MB in 110 s at MTU 247. All of it, with errors, in
+`docs/OTA.md`.
 
 ### Open questions for the server team
 
