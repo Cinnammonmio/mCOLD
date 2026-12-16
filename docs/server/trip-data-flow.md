@@ -1,9 +1,9 @@
 ---
 name: Trip-Data-Flow
 lang: th
-version: 1.0
-date: 2026-10-12
-firmware: 0.7.0-dev.52
+version: 1.1
+date: 2026-12-16
+firmware: 0.7.0-dev.70
 ---
 
 # mCOLD — ข้อมูล trip ไปไหนบ้าง
@@ -29,12 +29,18 @@ firmware: 0.7.0-dev.52
   │                         ครบ → "ส่งแล้ว"
   │
   └─ [จบ trip และส่งข้อมูล]
-        แอปดึงทั้ง trip ผ่าน BLE (READ_LOG_CHUNK) → สร้างไฟล์ CSV
+        แอปดึงทั้ง trip ผ่าน BLE (SEND_TRIPS: กล่องส่งเองพร้อม % หรือ READ_LOG_CHUNK) → สร้างไฟล์ CSV
         แอปส่งไฟล์ขึ้น server เอง
           สำเร็จ → แอปเรียก MARK_DELIVERED → "ส่งแล้ว" (กล่องไม่ส่งทาง Wi-Fi)
           ไม่สำเร็จ → กล่องยัง "รอส่ง" แล้วส่งทาง Wi-Fi เองภายหลัง
   ▼
 trip "ส่งแล้ว" ยังอยู่ในเครื่อง และถูกลบก่อนเมื่อพื้นที่เต็ม
+
+กล่องไม่มี Wi-Fi + แตะ NFC (ตกลง 16 ธ.ค. 2026, dev.70)
+  แอปต่อ BLE + AUTH → กล่องส่ง event TRIPS_PENDING (trip ที่ค้าง, จำนวนแถว)
+  แอปสั่ง SEND_TRIPS → กล่องส่งแถวมาเองทาง EVENT พร้อม done/total/pct
+  แอปทำ CSV → ส่งขึ้น server เมื่อมีเน็ต → MARK_DELIVERED
+  (ถ้าแอปยังส่งไม่ได้ กล่องยัง "รอส่ง" และส่งทาง Wi-Fi เองเมื่อเจอเน็ต server กรองซ้ำด้วย trip_id + seq)
 ```
 
 ## สถานะของ trip ในเครื่อง
@@ -73,7 +79,7 @@ trip "ส่งแล้ว" ยังอยู่ในเครื่อง �
 ## ส่งทางแอป (BLE)
 
 1. แอปเรียก `STOP_TRIP` (ปุ่ม "จบ trip และส่งข้อมูล")
-2. แอปอ่านทั้ง trip ด้วย `READ_LOG_CHUNK` (ทีละ 16 แถว แบบ binary 32 byte/แถว เร็วกว่า CSV ~5 เท่า)
+2. แอปรับทั้ง trip ด้วย `SEND_TRIPS` (กล่องส่งมาเองพร้อมความคืบหน้า ~600 แถว/วินาที) หรืออ่านเองด้วย `READ_LOG_CHUNK` (ทีละ 16 แถว แบบ binary 32 byte/แถว) รายละเอียดใน [`../app/ble-protocol.md`](../app/ble-protocol.md) ข้อ 7
 3. แอปแปลงเป็น CSV column เดียวกับที่ server ได้ ชื่อไฟล์ `TRIP_<SN>_<YYMMDDhhmm>.csv`
    เช่น `TRIP_mCDV1-L0169-1069-001_2610050330.csv` (SN เต็มตามฉลาก + เวลาเริ่ม trip)
 4. แอปส่งไฟล์ขึ้น server
@@ -86,4 +92,4 @@ trip "ส่งแล้ว" ยังอยู่ในเครื่อง �
 |---|---|
 | firmware | ✅ เสร็จใน 0.7.0-dev.5 |
 | server | subscribe `mcold/+/rec` · ประกอบ trip จาก `part` · ตอบ ACK ทุกก้อน · กรองซ้ำด้วย (trip_id, seq) · รับไฟล์ CSV จากแอป · ดู `status` ระหว่าง trip |
-| แอป | ปุ่ม "จบ trip" และ "จบ trip และส่งข้อมูล" · ดึง trip ผ่าน BLE · สร้าง CSV · ส่งขึ้น server · เรียก `MARK_DELIVERED` |
+| แอป | ปุ่ม "จบ trip" และ "จบ trip และส่งข้อมูล" · ดึง trip ผ่าน BLE (`SEND_TRIPS` + แถบ %) · รับ `TRIPS_PENDING` แล้วถามผู้ใช้ว่าจะส่งไหม · สร้าง CSV · ส่งขึ้น server · เรียก `MARK_DELIVERED` |

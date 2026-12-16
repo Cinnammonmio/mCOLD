@@ -191,6 +191,8 @@ A value the device does not have is **absent or `null`, never 0**.
 | `MARK_DELIVERED` | ✎ | `trip` | `trip`, `rows`: the app gave this finished trip to the server itself; the box will not upload it (`ALREADY_ACTIVE` while it runs) |
 | `GET_TRIP_SUMMARY` | | `trip` | thresholds, `samples`, `min`, `max`, `alarms`, `stopped` |
 | `READ_LOG_CHUNK` | | `trip`, `from` (seq), `max` (1-16) | `records`, `next` |
+| `SEND_TRIPS` | ✎ | none: every finished trip the server lacks (16 at most); or `trip_id`, `from` (seq, 0) | the plan: `trips` `[{"trip_id","trip_date","trip_number","from","rows"}]`, `rows`, `more`; the rows follow as `SEND` events on EVENT. BLE only, EVENT subscribed; `BUSY` while one runs |
+| `SEND_TRIPS_CANCEL` | ✎ | | `cancelled`: a stream was running (it ends with `SEND` `cancelled`) |
 | `GET_STORAGE_STATUS` | | | `sectors`, `used`, `free`, `trips`, `days_left` |
 | `SELF_TEST` | | | `health`: each device and its state |
 | `REBOOT` | ✎ | | (answered, then the device restarts) |
@@ -221,6 +223,25 @@ A value the device does not have is **absent or `null`, never 0**.
 `alarms_raised` (in the whole trip) and `last_alarm` (`{"type":"HIGH",
 "utc":...}` or `null`): a server that was out of reach learns from them
 that an alarm came and went while it could not see.
+
+### Trips pushed over BLE (`SEND_TRIPS`, 2026-12-16)
+
+A box with no Wi-Fi hands its unsent trips to the app itself. After AUTH,
+with the box offline and a finished trip the server lacks, EVENT carries
+`{"ev":"TRIPS_PENDING","wifi":false,"trips":[{ident..,"rows"}],"rows","more"}`
+(again when a trip ends during the session). On `SEND_TRIPS` the box
+streams, one event per pass of the BLE worker:
+
+```
+{"ev":"SEND","state":"start","trips":1,"rows":580}
+{"ev":"SEND","state":"rows",<trip ident>,"trip":1,"trips":1,"records":[..16],
+ "next":32,"trip_done":32,"trip_rows":580,"done":32,"total":580,"pct":5}
+{"ev":"SEND","state":"done","trips":1,"done":580,"total":580,"pct":100}
+```
+
+`records` as `READ_LOG_CHUNK`'s; `next` null: that trip is complete.
+Nothing is marked sent: `MARK_DELIVERED` once the server has the file.
+App-side detail (Thai): `docs/app/ble-protocol.md` section 7.
 
 `READ_LOG_CHUNK` returns records exactly as the device stored them, one
 JSON object each, `{"seq":5,"type":16,"data":"<base64>"}`, where `data` is

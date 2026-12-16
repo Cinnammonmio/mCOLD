@@ -31,6 +31,10 @@ void net_start(void);
 
 // Radio on (join a known network) or off. Safe to call every pass.
 void net_want(bool on);
+// Bench: the radio kept off whatever net_want() says, to play a box with
+// no Wi-Fi in reach. RAM only, so a reboot brings the network back.
+void net_set_off(bool off);
+bool net_off(void);
 // Before deep sleep: the radio off cleanly.
 void net_stop(void);
 

@@ -57,6 +57,7 @@ volatile uint32_t g_retry_at = 1;   // due at once
 uint32_t g_backoff_ms = 2000;
 char g_ip[16] = "";
 volatile bool g_want = false;
+volatile bool g_off = false;    // bench: `wifi off`, RAM only
 bool g_inited = false;          // driver, netif and SNTP set up
 
 // The network last joined, through deep sleep: joined again directly on
@@ -446,7 +447,7 @@ void task(void *) {
       Lock l;
       n = g_n;
     }
-    if (!n || !g_want) {
+    if (!n || !g_want || g_off) {
       if (g_started) net_stop();
       continue;
     }
@@ -490,6 +491,9 @@ void net_start(void) {
 }
 
 void net_want(bool on) { g_want = on; }
+
+void net_set_off(bool off) { g_off = off; }
+bool net_off(void) { return g_off; }
 
 void net_stop(void) {
   g_want = false;

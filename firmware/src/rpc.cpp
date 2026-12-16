@@ -33,6 +33,7 @@
 #include "trip.h"
 #include "uplink.h"
 #include "factory.h"
+#include "ble.h"
 
 namespace {
 
@@ -669,6 +670,72 @@ cJSON *c_read_log(uint32_t id, const cJSON *req, RpcSession *) {
   return o;
 }
 
+// One trip of a SEND_TRIPS plan, from its header and the log.
+bool plan_trip(uint32_t trip, const RowHeader &h, uint32_t from, BleSendTrip *out) {
+  uint32_t last;
+  if (!flashlog_last_seq(trip, &last) || from > last) return false;
+  *out = {};
+  out->trip = trip;
+  out->from = from;
+  out->last = last;
+  if (h.has_id) uuid_str(h.uuid, out->uuid);
+  out->date = h.date;
+  out->number = h.number;
+  return true;
+}
+
+// The box streams trips to the app itself, over BLE (ble.h, decided
+// 2026-12-16): every unsent finished trip, or the one named from `from`.
+// The answer is the plan; the rows follow as SEND events on EVENT.
+cJSON *c_send_trips(uint32_t id, const cJSON *req, RpcSession *s) {
+  if (!s || !s->ble) return fail(id, "NOT_SUPPORTED", "over BLE only (READ_LOG_CHUNK elsewhere)");
+  BleSendTrip plan[BLE_SEND_MAX];
+  int n = 0;
+  bool more = false;
+  if (cJSON_GetObjectItemCaseSensitive(req, "trip_id")) {
+    uint32_t trip;
+    RowHeader h;
+    cJSON *err = nullptr;
+    if (!req_trip(id, req, &trip, &h, &err)) return err;
+    TripStatus ts;
+    trip_status(&ts);
+    if (ts.active && ts.id == trip) return fail(id, "ALREADY_ACTIVE", "the trip is still running: stop it first");
+    double from = 0;
+    get_num(req, "from", &from);
+    if (from < 0 || !plan_trip(trip, h, (uint32_t)from, &plan[0])) {
+      return fail(id, "BAD_ARGS", "from: 0 .. the trip's last seq");
+    }
+    n = 1;
+  } else {
+    n = rpc_unsent_trips(plan, BLE_SEND_MAX, nullptr, &more);
+  }
+  if (n > 0) {
+    const BleSend r = ble_send_start(plan, n);
+    if (r == BleSend::Busy) return fail(id, "BUSY", "a SEND_TRIPS stream is running (SEND_TRIPS_CANCEL)");
+    if (r == BleSend::NoEvents) return fail(id, "BAD_REQUEST", "subscribe to EVENT first: the rows come there");
+  }
+  cJSON *o = ok(id);
+  cJSON *a = cJSON_AddArrayToObject(o, "trips");
+  uint32_t rows = 0;
+  for (int i = 0; i < n; i++) {
+    cJSON *e = cJSON_CreateObject();
+    add_trip_ident(e, plan[i].uuid, plan[i].date, plan[i].number);
+    cJSON_AddNumberToObject(e, "from", plan[i].from);
+    cJSON_AddNumberToObject(e, "rows", plan[i].last + 1 - plan[i].from);
+    cJSON_AddItemToArray(a, e);
+    rows += plan[i].last + 1 - plan[i].from;
+  }
+  cJSON_AddNumberToObject(o, "rows", rows);
+  cJSON_AddBoolToObject(o, "more", more);
+  return o;
+}
+
+cJSON *c_send_cancel(uint32_t id, const cJSON *, RpcSession *) {
+  cJSON *o = ok(id);
+  cJSON_AddBoolToObject(o, "cancelled", ble_send_cancel());
+  return o;
+}
+
 cJSON *c_storage(uint32_t id, const cJSON *, RpcSession *) {
   LogStats s;
   flashlog_stats(&s);
@@ -899,6 +966,8 @@ const Cmd CMDS[] = {
     {"MARK_DELIVERED", true, c_mark_delivered},
     {"GET_TRIP_SUMMARY", false, c_summary},
     {"READ_LOG_CHUNK", false, c_read_log},
+    {"SEND_TRIPS", true, c_send_trips},
+    {"SEND_TRIPS_CANCEL", true, c_send_cancel},
     {"GET_STORAGE_STATUS", false, c_storage},
     {"SELF_TEST", false, c_self_test},
     {"REBOOT", true, c_reboot},
@@ -927,6 +996,30 @@ void rpc_init(const char *sn) {
   snprintf(g_sn, sizeof(g_sn), "%s", sn ? sn : "");
   g_mx = xSemaphoreCreateMutex();
   memset(g_cache, 0, sizeof(g_cache));
+}
+
+int rpc_unsent_trips(BleSendTrip *out, int max, uint32_t *rows, bool *more) {
+  uint32_t t[64];
+  const int n = flashlog_trips(t, 64);
+  TripStatus ts;
+  trip_status(&ts);
+  int k = 0;
+  if (more) *more = false;
+  for (int i = 0; i < n && i < 64; i++) {
+    if (t[i] > TRIP_ID_REAL_MAX) continue;              // bench records
+    if (ts.active && ts.id == t[i]) continue;           // still running
+    if (uplink_fully_acked(t[i])) continue;             // the server has it
+    RowHeader h;
+    if (!trip_info(t[i], &h) || !h.has_id) continue;    // the app cannot name it
+    if (k == max) {
+      if (more) *more = true;
+      break;
+    }
+    if (!plan_trip(t[i], h, 0, &out[k])) continue;
+    if (rows) *rows += out[k].last + 1;
+    k++;
+  }
+  return k;
 }
 
 void rpc_note_power(const PowerStatus &ps) {

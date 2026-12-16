@@ -30,6 +30,8 @@ void ble_store_config_init(void);
 #include "trip.h"
 #include "net.h"
 #include "rxlog.h"
+#include "flashlog.h"
+#include <mbedtls/base64.h>
 
 namespace {
 
@@ -239,6 +241,7 @@ int on_gap(ble_gap_event *ev, void *) {
         g_session = {};
         auth_new_nonce(g_session.nonce);
         g_session.has_nonce = true;
+        g_session.ble = true;
         printf("[ble] connected\n");
         rxlog_note("BLE connected");
       }
@@ -423,6 +426,173 @@ void push_wifi(void) {
   snprintf(was_ip, sizeof(was_ip), "%s", ip);
 }
 
+// ---- trips pushed to the app (ble.h: SEND_TRIPS) ---------------------------
+//
+// The worker sends one SEND event per pass while a stream runs, so
+// requests (SEND_TRIPS_CANCEL among them) are still answered between
+// chunks. Only the worker touches it: SEND_TRIPS reaches rpc from here.
+//   {"ev":"SEND","state":"start","trips":2,"rows":312}
+//   {"ev":"SEND","state":"rows","trip_id":..,"trip_date":..,"trip_number":..,
+//    "trip":1,"trips":2,"records":[{"seq","type","data"}..],"next":16,
+//    "trip_done":16,"trip_rows":45,"done":16,"total":312,"pct":5}
+//   {"ev":"SEND","state":"done","trips":2,"done":312,"total":312,"pct":100}
+//   {"ev":"SEND","state":"cancelled","done":48,"total":312,"pct":15}
+struct Xfer {
+  bool on, started, cancel;
+  uint16_t conn;
+  int n, cur;
+  BleSendTrip t[BLE_SEND_MAX];
+  uint32_t next;            // the current trip's next seq
+  uint32_t trip_done;       // its rows sent
+  uint32_t done, total;     // every trip's rows
+};
+Xfer g_x = {};
+
+struct XChunk {
+  cJSON *arr;
+  uint32_t last;
+  int want, got;
+  bool more;
+  uint32_t next;
+};
+
+bool xchunk_visit(const LogRecord &r, void *ctx) {
+  XChunk *c = (XChunk *)ctx;
+  if (r.seq > c->last) return false;              // rows written after the plan
+  if (c->got == c->want) {
+    c->more = true;
+    c->next = r.seq;
+    return false;
+  }
+  unsigned char b64[160];
+  size_t olen = 0;
+  mbedtls_base64_encode(b64, sizeof(b64), &olen, r.payload, r.len);
+  b64[olen] = 0;
+  cJSON *e = cJSON_CreateObject();
+  cJSON_AddNumberToObject(e, "seq", r.seq);
+  cJSON_AddNumberToObject(e, "type", r.type);
+  cJSON_AddStringToObject(e, "data", (const char *)b64);
+  cJSON_AddItemToArray(c->arr, e);
+  c->got++;
+  return true;
+}
+
+void add_ident(cJSON *o, const BleSendTrip &t) {
+  char d[10];
+  snprintf(d, sizeof(d), "%08lu", (unsigned long)t.date);
+  cJSON_AddStringToObject(o, "trip_id", t.uuid);
+  cJSON_AddStringToObject(o, "trip_date", d);
+  cJSON_AddNumberToObject(o, "trip_number", t.number);
+}
+
+void add_progress(cJSON *o) {
+  cJSON_AddNumberToObject(o, "done", g_x.done);
+  cJSON_AddNumberToObject(o, "total", g_x.total);
+  cJSON_AddNumberToObject(o, "pct", g_x.total ? (int)((uint64_t)g_x.done * 100 / g_x.total) : 100);
+}
+
+void send_event(cJSON *o) {
+  char *s = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  if (!s) return;
+  send_json(h_evt, g_sub_evt, s);
+  free(s);
+}
+
+void send_step(void) {
+  if (!g_x.on) return;
+  if (g_conn != g_x.conn) {          // the app left: nobody to tell
+    g_x.on = false;
+    return;
+  }
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "ev", "SEND");
+  if (!g_x.started) {
+    g_x.started = true;
+    cJSON_AddStringToObject(o, "state", "start");
+    cJSON_AddNumberToObject(o, "trips", g_x.n);
+    cJSON_AddNumberToObject(o, "rows", g_x.total);
+    send_event(o);
+    printf("[ble] SEND_TRIPS: %d trip%s, %lu rows\n", g_x.n, g_x.n == 1 ? "" : "s",
+           (unsigned long)g_x.total);
+    return;
+  }
+  if (g_x.cancel || g_x.cur >= g_x.n) {
+    cJSON_AddStringToObject(o, "state", g_x.cancel ? "cancelled" : "done");
+    cJSON_AddNumberToObject(o, "trips", g_x.n);
+    add_progress(o);
+    send_event(o);
+    printf("[ble] SEND_TRIPS %s: %lu of %lu rows\n", g_x.cancel ? "cancelled" : "done",
+           (unsigned long)g_x.done, (unsigned long)g_x.total);
+    g_x.on = false;
+    return;
+  }
+  const BleSendTrip &t = g_x.t[g_x.cur];
+  cJSON_AddStringToObject(o, "state", "rows");
+  add_ident(o, t);
+  cJSON_AddNumberToObject(o, "trip", g_x.cur + 1);
+  cJSON_AddNumberToObject(o, "trips", g_x.n);
+  // 16 rows make about 1.3 KB: 6 notifications at the usual MTU of 247.
+  // A phone stuck at the default 23 gets fewer, so a message stays under
+  // the 64 fragments the index counts.
+  XChunk c = {cJSON_AddArrayToObject(o, "records"), t.last, g_mtu >= 100 ? 16 : 4, 0, false, 0};
+  flashlog_read(t.trip, g_x.next, xchunk_visit, &c, nullptr);
+  g_x.trip_done += c.got;
+  g_x.done += c.got;
+  // No more rows (also if some were reclaimed): the trip is over.
+  const bool more = c.more && c.got > 0;
+  if (more) cJSON_AddNumberToObject(o, "next", c.next);
+  else cJSON_AddNullToObject(o, "next");
+  cJSON_AddNumberToObject(o, "trip_done", g_x.trip_done);
+  cJSON_AddNumberToObject(o, "trip_rows", t.last + 1 - t.from);
+  add_progress(o);
+  send_event(o);
+  if (more) {
+    g_x.next = c.next;
+  } else {
+    g_x.cur++;
+    g_x.trip_done = 0;
+    if (g_x.cur < g_x.n) g_x.next = g_x.t[g_x.cur].from;
+  }
+}
+
+// What the box holds for the app, once an authorized session listens and
+// the box has no Wi-Fi to send it (decided 2026-12-16), and again when a
+// trip ends during the session:
+//   {"ev":"TRIPS_PENDING","wifi":false,"trips":[{"trip_id",..,"rows":45}],
+//    "rows":45,"more":false}
+// Nothing pending, or the box online: no event.
+void push_pending(bool trip_stopped) {
+  static uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
+  if (g_conn == BLE_HS_CONN_HANDLE_NONE || !g_sub_evt || !g_session.authorized) {
+    if (g_conn == BLE_HS_CONN_HANDLE_NONE) conn = BLE_HS_CONN_HANDLE_NONE;
+    return;
+  }
+  if (conn == g_conn && !trip_stopped) return;
+  conn = g_conn;
+  NetStatus n;
+  net_status(&n);
+  if (n.connected) return;
+  BleSendTrip p[BLE_SEND_MAX];
+  uint32_t rows = 0;
+  bool more = false;
+  const int k = rpc_unsent_trips(p, BLE_SEND_MAX, &rows, &more);
+  if (!k) return;
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "ev", "TRIPS_PENDING");
+  cJSON_AddBoolToObject(o, "wifi", false);
+  cJSON *a = cJSON_AddArrayToObject(o, "trips");
+  for (int i = 0; i < k; i++) {
+    cJSON *e = cJSON_CreateObject();
+    add_ident(e, p[i]);
+    cJSON_AddNumberToObject(e, "rows", p[i].last + 1 - p[i].from);
+    cJSON_AddItemToArray(a, e);
+  }
+  cJSON_AddNumberToObject(o, "rows", rows);
+  cJSON_AddBoolToObject(o, "more", more);
+  send_event(o);
+}
+
 void worker(void *) {
   TripStatus prev;
   trip_status(&prev);
@@ -432,7 +602,8 @@ void worker(void *) {
     if (!g_up && g_enabled && (external_power() || window_open())) g_up = stack_up();
 
     Msg m;
-    if (xQueueReceive(g_q, &m, pdMS_TO_TICKS(250)) == pdTRUE) {
+    // While trips stream, a request is taken between chunks, not waited for.
+    if (xQueueReceive(g_q, &m, g_x.on ? 0 : pdMS_TO_TICKS(250)) == pdTRUE) {
       if (m.n == 0) {     // a ready-made error
         send_framed(m.conn, h_rsp, m.data, strlen(m.data));
       } else {
@@ -465,9 +636,12 @@ void worker(void *) {
         free(st);
       }
     }
+    const bool stopped = !s.active && prev.active;
     prev = s;
     push_settings();
     push_wifi();
+    push_pending(stopped);
+    send_step();
 
     // Advertise only with a reason: a tap's window, or external power.
     const bool want = g_up && g_enabled && g_conn == BLE_HS_CONN_HANDLE_NONE &&
@@ -481,6 +655,28 @@ void worker(void *) {
 }
 
 }  // namespace
+
+BleSend ble_send_start(const BleSendTrip *t, int n) {
+  if (g_x.on && g_conn == g_x.conn) return BleSend::Busy;
+  if (!g_sub_evt) return BleSend::NoEvents;
+  g_x = {};
+  if (n > BLE_SEND_MAX) n = BLE_SEND_MAX;
+  for (int i = 0; i < n; i++) {
+    g_x.t[i] = t[i];
+    g_x.total += t[i].last + 1 - t[i].from;
+  }
+  g_x.n = n;
+  g_x.next = n ? t[0].from : 0;
+  g_x.conn = g_conn;
+  g_x.on = true;
+  return BleSend::Ok;
+}
+
+bool ble_send_cancel(void) {
+  if (!g_x.on || g_x.cancel) return false;
+  g_x.cancel = true;
+  return true;
+}
 
 void ble_start(const char *sn) {
   snprintf(g_sn, sizeof(g_sn), "%s", sn ? sn : "MCOLD");

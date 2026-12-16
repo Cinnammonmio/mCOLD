@@ -1393,6 +1393,7 @@ void print_sync(void) {
   net_status(&n);
   printf("\n  Wi-Fi      ");
   if (!n.configured) printf("no networks (wifi add SSID PASS)\n");
+  else if (net_off()) printf("off (wifi on, or a reboot, to join again)\n");
   else if (n.connected) printf("%s, %s, %d dBm\n", n.ssid, n.ip, n.rssi);
   else printf("not connected (%lu attempts)\n", (unsigned long)n.reconnects);
   printf("  known      ");
@@ -1643,6 +1644,7 @@ void print_help(void) {
   printf("  debug [on [MIN]|off]  the debug stream to the debug broker (debug.h)\n");
   printf("  debug server set H P [U PW] | clear   the debug broker\n");
   printf("  uplink resend   send every finished trip to the server again\n");
+  printf("  wifi off | on   bench: radio off as if no network in reach (RAM only)\n");
   printf("  flash           restart into download mode, for flashing over USB\n");
   printf("  soc             counted state of charge, capacity, anchor\n");
   printf("  soc set P       bench: set the count to P %%\n");
@@ -1866,6 +1868,10 @@ void run_command(char *line) {
     pm_sleep_test((uint32_t)(s > 0 ? s : 10));
   }
   else if (!strcmp(line, "wifi") || !strcmp(line, "sync")) print_sync();
+  else if (!strcmp(line, "wifi off") || !strcmp(line, "wifi on")) {
+    net_set_off(line[6] == 'f');
+    print_sync();
+  }
   else if (!strncmp(line, "cfgdoc ", 7)) {
     // Bench only: a settings document as though the server had sent it.
     uplink_inject_config(line + 7);

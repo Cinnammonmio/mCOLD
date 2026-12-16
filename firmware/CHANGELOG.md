@@ -38,6 +38,20 @@ To cut a release:
 
 P7, power: in progress.
 
+- **Trips pushed to the app over BLE** (2026-12-16): a box with no Wi-Fi
+  hands its unsent trips to the app itself. After AUTH, offline and with a
+  finished trip the server lacks, it sends event `TRIPS_PENDING`; on the new
+  `SEND_TRIPS` it streams the rows as `SEND` events on EVENT, up to 16 a
+  message, each with `done` / `total` / `pct`, while still answering
+  requests between chunks; `SEND_TRIPS_CANCEL` stops it. Nothing is marked
+  sent (MARK_DELIVERED, as before). New error `BUSY`. Box 002: 580 rows in
+  1.0 s at MTU 247. `docs/app/ble-protocol.md` section 7. 0.7.0-dev.70.
+
+- **`wifi off` / `wifi on`** (2026-12-16): console, bench only. The radio
+  stays off whatever the uplink wants, as if no network were in reach, so
+  trips pile up unsent and the NFC tap + BLE path can be tried with no
+  Wi-Fi. RAM only: a reboot brings the network back. 0.7.0-dev.69.
+
 - **MQTT over TLS on port 8883** (2026-12-16): the new broker,
   siamatic.co.th:8883, answers only TLS. Broker 1 on port 8883 now
   connects with `mqtts://`, the server's certificate checked against the
