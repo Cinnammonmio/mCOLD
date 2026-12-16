@@ -115,3 +115,9 @@ CONFIG_TINYUSB_DESC_MSC_STRING="mCOLD drive"
 # The SCSI reads generate CSV lines (snprintf with floats) on the TinyUSB
 # task: 4 KB was not enough (2026-10-05).
 CONFIG_TINYUSB_TASK_STACK_SIZE=8192
+
+# MQTT over TLS (port 8883, 2026-12-16) keeps a TLS session open the whole
+# time it is connected: a 16 KB record buffer and the handshake's context.
+# Internal RAM had ~39 KB free at rest, which Wi-Fi needs (dev.66), so
+# mbedTLS allocates from PSRAM. Slower handshakes, not slower data.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

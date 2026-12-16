@@ -38,6 +38,20 @@ To cut a release:
 
 P7, power: in progress.
 
+- **MQTT over TLS on port 8883** (2026-12-16): the new broker,
+  siamatic.co.th:8883, answers only TLS. Broker 1 on port 8883 now
+  connects with `mqtts://`, the server's certificate checked against the
+  public CA bundle (as OTA does); any other port stays plain `mqtt://`.
+  mbedTLS allocates from PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`), so the
+  open TLS session does not take the internal RAM Wi-Fi needs.
+  0.7.0-dev.68.
+
+- **`uplink resend`** (2026-12-16): console command; every finished trip in
+  the log is marked unsent (its `ack/*` high-water mark dropped) and goes
+  to the server again from its first record. The running trip still goes
+  when it ends; bench records stay home. Asked for on box 002 to fill a
+  server that missed its October trips. 0.7.0-dev.67.
+
 - **Debug over MQTT, client 2** (2026-11-02). A second MQTT client, to a
   debug broker, only while debug is on (`src/debug.h`). Broker 1 switches it:
   `mcold/v1/<sn>/debug/ctl` `{"id","on","min","channels","period_ms"}`

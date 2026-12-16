@@ -1642,6 +1642,7 @@ void print_help(void) {
   printf("  factory [on|off] the rack's commands over MQTT (factory line only)\n");
   printf("  debug [on [MIN]|off]  the debug stream to the debug broker (debug.h)\n");
   printf("  debug server set H P [U PW] | clear   the debug broker\n");
+  printf("  uplink resend   send every finished trip to the server again\n");
   printf("  flash           restart into download mode, for flashing over USB\n");
   printf("  soc             counted state of charge, capacity, anchor\n");
   printf("  soc set P       bench: set the count to P %%\n");
@@ -1873,6 +1874,26 @@ void run_command(char *line) {
   else if (!strncmp(line, "ack ", 4)) {
     // Bench only: what the server will send, before the server does.
     uplink_inject_ack(line + 4);
+    print_sync();
+  }
+  else if (!strcmp(line, "uplink resend")) {
+    // Every finished trip in the log goes to the server again from its
+    // first record, as if never confirmed: for a server that lost them or
+    // was not there yet. The server takes (trip_id, seq) as idempotent, so
+    // rows it already has are harmless. The running trip goes when it ends,
+    // as always; bench records never leave the box.
+    TripStatus ts;
+    trip_status(&ts);
+    uint32_t trips[64];
+    const int n = flashlog_trips(trips, 64);
+    int k = 0;
+    for (int i = 0; i < n && i < 64; i++) {
+      if (trips[i] > TRIP_ID_REAL_MAX || (ts.active && trips[i] == ts.id)) continue;
+      uplink_forget(trips[i]);
+      k++;
+    }
+    uplink_kick();
+    printf("  %d trip%s marked unsent; they go up from their first record\n", k, k == 1 ? "" : "s");
     print_sync();
   }
   else if (!strncmp(line, "wifi add ", 9) || !strncmp(line, "wifi set ", 9)) {

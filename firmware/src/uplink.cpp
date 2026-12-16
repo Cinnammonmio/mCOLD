@@ -2,6 +2,7 @@
 
 #include <cJSON.h>
 #include <esp_attr.h>
+#include <esp_crt_bundle.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -328,10 +329,16 @@ void on_mqtt(void *, esp_event_base_t, int32_t id, void *data) {
 }
 
 void start_client(void) {
+  // 8883 is MQTT over TLS by convention, and the only TLS port a broker
+  // here has used (siamatic.co.th, 2026-12-16: no answer at all to plain
+  // MQTT on it). The server's certificate is checked against the public
+  // CAs, the bundle OTA already carries.
+  const bool tls = g_port == 8883;
   char uri[96];
-  snprintf(uri, sizeof(uri), "mqtt://%s:%u", g_host, g_port);
+  snprintf(uri, sizeof(uri), "%s://%s:%u", tls ? "mqtts" : "mqtt", g_host, g_port);
   esp_mqtt_client_config_t c = {};
   c.broker.address.uri = uri;
+  if (tls) c.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
   c.credentials.client_id = g_sn;
   c.credentials.username = g_user[0] ? g_user : nullptr;
   c.credentials.authentication.password = g_pass[0] ? g_pass : nullptr;
