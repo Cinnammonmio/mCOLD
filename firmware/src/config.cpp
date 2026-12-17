@@ -56,7 +56,7 @@ constexpr Field FIELDS[] = {
     F(batt_trip_mv, 3000, 4100, 3550, "mV"),
     F(batt_mah, 300, 6000, 1200, "mAh"),
     F(sleep_ua, 0, 5000, 250, "uA"),
-    F(soc_source, 0, 1, 0, ""),
+    F(soc_source, 0, 1, 1, ""),   // 2026-12-17: counted (the voltage fell 7 % on unplugging)
     F(tz_offset_min, -720, 840, 420, "min"),
     F(epd_inset_t, 0, 20, 0, "px"),
     F(epd_inset_b, 0, 20, 0, "px"),

@@ -330,7 +330,7 @@ server stores one table, and the CSV a person opens has the same columns
 | `tempmin` / `tempmax` | the trip's alarm limits, from its start |
 | `alarm` | alarms active after this row: `HIGH`, `LOW`, `PROBE`, `BATTERY`, joined with `\|`; empty for none |
 | `timeok` | false when the box did not know the time; then `timestamp`/`utc` are `null` and `boot` + `up_s` order the row |
-| `gnssstate` | `fix` (within the last sample period), `last` (an older fix), `none` |
+| `gnssstate` | `fix` (within the last sample period), `app` (the phone's position from `START_TRIP`, within the period; 0.7.0-dev.77), `last` (an older fix), `none` |
 | `latitude` / `longitude` | degrees; `null` with `none` |
 | `motion` | motion events since the previous row |
 | `battery` | state of charge, %; `null` unknown |
@@ -451,6 +451,12 @@ Any other row, `STOP_TRIP` or sleep writes a held sample first. A trip's
 first GNSS session searches up to 10 minutes and does not give up early
 indoors; later ones are the usual short sessions, one per sample period
 (at most every `gnss_period_s`).
+
+**The phone's position (0.7.0-dev.77).** `START_TRIP` may carry `lat` and
+`lon` (degrees, both or neither). The trip's rows carry it as `app` until
+GNSS has a newer fix (`last` once older than a sample period), and GNSS
+skips the trip's first slot: its first, long session starts at the next
+one. Kept through deep sleep, not through a reset.
 
 ### Firmware updates (OTA)
 

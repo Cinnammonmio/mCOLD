@@ -178,8 +178,9 @@ struct GnssPlan {
   uint32_t next_at;         // mono_ms(); 0: due now
   uint8_t misses;           // sessions in a row without a fix
   uint32_t long_trip;       // the trip that had its first, long session; 0: none
+  uint32_t defer_trip;      // the trip whose first slot the phone's position took; 0: none
 };
-const uint32_t GNSS_PLAN_MAGIC = 0x47504C33;   // "GPL3"
+const uint32_t GNSS_PLAN_MAGIC = 0x47504C34;   // "GPL4"
 RTC_DATA_ATTR GnssPlan g_gnss_plan;
 
 // A trip's first session searches up to ten minutes, and does not give
@@ -457,10 +458,32 @@ volatile bool g_gnss_on = false;
 
 // The running trip has not had its first, long session yet: one is about
 // to start, and the GNSS task starts it at once.
+//
+// A trip started with the phone's position (START_TRIP lat/lon, decided
+// 2026-12-17) has its first slot covered: the first session, still the
+// long one, waits for the next slot.
 bool gnss_first_pending(void) {
   TripStatus s;
   trip_status(&s);
-  return s.active && g_gnss_plan.magic == GNSS_PLAN_MAGIC && g_gnss_plan.long_trip != s.id;
+  if (!s.active || g_gnss_plan.magic != GNSS_PLAN_MAGIC || g_gnss_plan.long_trip == s.id) return false;
+  if (trip_app_position(nullptr)) {
+    return g_gnss_plan.defer_trip == s.id && (int32_t)(now_ms() - g_gnss_plan.next_at) >= 0;
+  }
+  return true;
+}
+
+// GNSS task: a trip with the phone's position moves its first session to
+// the next slot, once.
+void gnss_defer_for_app(void) {
+  TripStatus s;
+  trip_status(&s);
+  if (!s.active || g_gnss_plan.long_trip == s.id || g_gnss_plan.defer_trip == s.id) return;
+  if (!trip_app_position(nullptr)) return;
+  g_gnss_plan.defer_trip = s.id;
+  g_gnss_plan.next_at = gnss_plan_next(now_ms());
+  printf("[gnss] the phone gave the trip's position: first search in %lu s\n",
+         (unsigned long)((g_gnss_plan.next_at - now_ms()) / 1000));
+  fflush(stdout);
 }
 
 bool gnss_wanted(bool battery) {
@@ -476,6 +499,7 @@ void task_gnss(void *) {
   if (!pm_warm() || g_gnss_plan.magic != GNSS_PLAN_MAGIC) g_gnss_plan = {GNSS_PLAN_MAGIC, 0, 0, 0};
   for (;;) {
     beat(Job::Gnss);
+    gnss_defer_for_app();
     const bool battery = !pm_external_power();
     const bool wanted = gnss_wanted(battery);
     const uint32_t t0 = now_ms();

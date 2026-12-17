@@ -1,10 +1,10 @@
 ---
 name: Server-Brief_MQTT
 lang: th
-version: 0.18
+version: 0.19
 status: draft
 date: 2026-12-17
-firmware: 0.7.0-dev.76
+firmware: 0.7.0-dev.77
 ---
 
 # mCOLD — สิ่งที่ฝั่ง Server ต้องทำ (MQTT)
@@ -90,7 +90,7 @@ firmware: 0.7.0-dev.76
 | `tempmin` / `tempmax` | ตัวเลข | ช่วง alarm ของ trip นี้ (°C) |
 | `alarm` | ข้อความ | alarm ที่ค้างอยู่ `HIGH`, `LOW`, `PROBE`, `BATTERY` หลายตัวคั่นด้วยขีดตั้ง เช่น `"HIGH\|BATTERY"` · `""` = ไม่มี |
 | `timeok` | true/false | `false` = กล่องไม่รู้เวลาตอนนั้น แถวนั้นมี `boot` และ `up_s` เพิ่มมาไว้เรียงลำดับ |
-| `gnssstate` | ข้อความ | `fix` = ตำแหน่งใหม่, `last` = ตำแหน่งเก่า, `none` = ไม่มี |
+| `gnssstate` | ข้อความ | `fix` = ตำแหน่งใหม่จาก GNSS, `app` = พิกัดที่แอปส่งตอนเริ่ม trip (ใหม่ใน 0.7.0-dev.77), `last` = ตำแหน่งเก่า, `none` = ไม่มี |
 | `latitude` / `longitude` | ตัวเลข / `null` | องศา · `null` เมื่อ `none` |
 | `motion` | ตัวเลข | จำนวนครั้งที่ขยับตั้งแต่แถวก่อน |
 | `battery` | ตัวเลข / `null` | แบต % · `null` ถ้าอ่านไม่ได้ |

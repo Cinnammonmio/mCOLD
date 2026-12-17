@@ -1,9 +1,9 @@
 ---
 name: MQTT-Topics
 lang: th
-version: 1.7
+version: 1.8
 date: 2026-12-17
-firmware: 0.7.0-dev.76
+firmware: 0.7.0-dev.77
 ---
 
 # mCOLD — MQTT topics

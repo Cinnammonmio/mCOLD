@@ -133,7 +133,7 @@ const char *row_event_name(uint8_t e) { return e < RE_COUNT ? EVENTS[e] : "?"; }
 const char *row_alarm_name(uint8_t a) { return a < AL_COUNT ? ALARMS[a] : "?"; }
 
 const char *row_gnss_name(uint8_t g) {
-  return g == GNSS_FIX ? "fix" : g == GNSS_LAST ? "last" : "none";
+  return g == GNSS_FIX ? "fix" : g == GNSS_LAST ? "last" : g == GNSS_APP ? "app" : "none";
 }
 
 const char *row_link_name(uint8_t l) {

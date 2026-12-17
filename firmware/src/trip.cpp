@@ -166,8 +166,32 @@ float calibrated(float c);
 // The state of the box now, as a row: every row -- a sample or an event
 // -- carries it, so each one reads on its own (decided 2026-10-05).
 // Takes the motion count with it.
+// The phone's position from START_TRIP, through deep sleep (not a reset).
+struct AppPos {
+  uint32_t magic;
+  uint32_t trip;
+  uint32_t at;          // mono_ms()
+  int32_t lat_e7, lon_e7;
+};
+const uint32_t APP_POS_MAGIC = 0x41505031;   // "APP1"
+RTC_DATA_ATTR AppPos g_app;
+
+// The trip being written (its header too, before g_active is set).
+bool app_pos_on(void) { return g_app.magic == APP_POS_MAGIC && g_app.trip == g_id; }
+
 // The position columns: the newest fix there is.
 void set_gnss(LogRow *r, uint32_t t) {
+  // The phone's position, until GNSS has one newer.
+  if (app_pos_on()) {
+    GnssFix g;
+    const bool newer = gnss_last_fix(&g) && g.at_ms && (int32_t)(g.at_ms - g_app.at) > 0;
+    if (!newer) {
+      r->gnss = t - g_app.at <= (uint32_t)config().sample_period_s * 1000 ? GNSS_APP : GNSS_LAST;
+      r->lat_e7 = g_app.lat_e7;
+      r->lon_e7 = g_app.lon_e7;
+      return;
+    }
+  }
   // gnss_last_fix() is true once there has been a fix; its `valid` is the
   // latest sentence's, false as soon as the sky is lost, while the
   // position and at_ms stay those of the last real fix. Requiring `valid`
@@ -655,6 +679,8 @@ TripErr trip_start(const TripParams &p, uint32_t *id_out) {
   const uint32_t id = next_id();
   g_id = id;
   g_p = p;
+  g_app = {};
+  if (p.has_pos) g_app = {APP_POS_MAGIC, id, now_ms(), p.lat_e7, p.lon_e7};
   g_p.door_alarm_s = 0;     // no door on this product (decided 2026-10-05)
   g_t = {};
   reset_inputs();
@@ -834,11 +860,21 @@ void trip_sample(void) {
   if (!g_active) return;
   if (g_held.on) commit_held();
   g_held = {true, now_ms(), snapshot(RE_SAMPLE, 0)};
-  // A fix from the last minute is this sample's: no wait.
+  // A fix from the last minute is this sample's: no wait. The phone's
+  // position from START_TRIP counts as one.
   GnssFix f;
-  if (gnss_last_fix(&f) && f.valid && f.at_ms && g_held.at - f.at_ms <= TRIP_GNSS_WAIT_MS) {
+  if ((gnss_last_fix(&f) && f.valid && f.at_ms && g_held.at - f.at_ms <= TRIP_GNSS_WAIT_MS) ||
+      (app_pos_on() && g_held.at - g_app.at <= TRIP_GNSS_WAIT_MS)) {
     commit_held();
   }
+}
+
+bool trip_app_position(uint32_t *at_ms) {
+  if (!g_mx) return false;
+  Lock l;
+  if (!g_active || !app_pos_on()) return false;
+  if (at_ms) *at_ms = g_app.at;
+  return true;
 }
 
 bool trip_sample_waiting(uint32_t *taken_at) {

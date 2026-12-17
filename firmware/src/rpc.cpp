@@ -434,9 +434,23 @@ cJSON *c_start(uint32_t id, const cJSON *req, RpcSession *) {
   // alarm_hyst_c10), not the app's per trip; `hyst` and `dwell_s` sent by an
   // older app are ignored.
   const cJSON *del = cJSON_GetObjectItemCaseSensitive(req, "delete_oldest");
-  const TripParams p = {(int16_t)lround(lo * 10), (int16_t)lround(hi * 10),
-                        (uint16_t)config().alarm_hyst_c10, (uint16_t)config().alarm_dwell_s, 0,
-                        cJSON_IsTrue(del) != 0};
+  TripParams p = {(int16_t)lround(lo * 10), (int16_t)lround(hi * 10),
+                  (uint16_t)config().alarm_hyst_c10, (uint16_t)config().alarm_dwell_s, 0,
+                  cJSON_IsTrue(del) != 0, false, 0, 0};
+  // The phone's position (decided 2026-12-17): `lat` and `lon`, degrees,
+  // both or neither. The first rows carry it; GNSS searches from the next
+  // slot.
+  double lat, lon;
+  const bool has_lat = get_num(req, "lat", &lat), has_lon = get_num(req, "lon", &lon);
+  if (has_lat != has_lon) return fail(id, "BAD_ARGS", "lat and lon together, in degrees");
+  if (has_lat) {
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180 || (lat == 0 && lon == 0)) {
+      return fail(id, "BAD_ARGS", "lat -90..90, lon -180..180");
+    }
+    p.has_pos = true;
+    p.lat_e7 = (int32_t)llround(lat * 1e7);
+    p.lon_e7 = (int32_t)llround(lon * 1e7);
+  }
 
   // The app's clock (decided 2026-10-09): `utc`, Unix seconds, lets the box
   // check its RTC before the trip is stamped. A difference beyond a few

@@ -38,6 +38,15 @@ To cut a release:
 
 P7, power: in progress.
 
+- **The phone's position at START_TRIP; the counted percent** (2026-12-17):
+  `START_TRIP` takes `lat` / `lon` (degrees, both or neither, BAD_ARGS
+  outside the range or 0,0). The trip's rows carry it, `gnssstate` `app`
+  (row value 3), until GNSS has a newer fix, and GNSS skips the trip's
+  first slot, its first long session moved to the next one. `soc_source`
+  defaults to 1: the counted percent, on battery too (the voltage's fell
+  100 -> 93 in three minutes off the charger, for 8 mAh). A box with
+  soc_source stored keeps its value. 0.7.0-dev.77.
+
 - **Sleep long, a capped log, a position per row, no motion wake**
   (2026-12-17, decided with the user):
   - On battery out of a trip the box sleeps: the only session is the

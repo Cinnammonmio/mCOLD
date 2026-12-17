@@ -47,6 +47,11 @@ struct TripParams {
   // START_TRIP only: finished trips the server does not have yet may be
   // deleted to make room (the app asked the person first). See trip_room.
   bool delete_oldest;
+  // START_TRIP only (decided 2026-12-17): the phone's position, one value.
+  // The trip's first rows carry it (gnssstate "app") and GNSS skips its
+  // first slot, searching from the next one (trip_app_position).
+  bool has_pos;
+  int32_t lat_e7, lon_e7;
 };
 
 // The log is capped at 6 MiB of its 9.75 MiB partition (decided
@@ -144,6 +149,9 @@ void trip_sample(void);
 static const uint32_t TRIP_GNSS_WAIT_MS = 60000;
 // A sample is held: true, with the mono_ms() it was taken at.
 bool trip_sample_waiting(uint32_t *taken_at);
+// The running trip started with the phone's position: true, and when
+// (mono_ms()). GNSS then skips its first slot.
+bool trip_app_position(uint32_t *at_ms);
 // Writes the held sample with the newest position there is.
 void trip_sample_commit(void);
 

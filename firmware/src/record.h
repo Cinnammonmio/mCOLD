@@ -22,7 +22,8 @@
 //  11  u8   event        RowEvent
 //  12  i16  temp         calibrated, 0.01 C; INT16_MIN none
 //  14  u8   alarms       active, bit per Alarm
-//  15  u8   gnss         GnssState: 0 none, 1 last (an older fix), 2 fix
+//  15  u8   gnss         GnssState: 0 none, 1 last (an older fix), 2 fix,
+//                        3 app (the phone's position at START_TRIP)
 //  16  i32  latitude     1e-7 degree (0 with gnss none)
 //  20  i32  longitude    1e-7 degree
 //  24  u16  motion       motion events since the previous row
@@ -115,7 +116,7 @@ enum Alarm : uint8_t {
   AL_COUNT
 };
 
-enum GnssState : uint8_t { GNSS_NONE = 0, GNSS_LAST = 1, GNSS_FIX = 2 };
+enum GnssState : uint8_t { GNSS_NONE = 0, GNSS_LAST = 1, GNSS_FIX = 2, GNSS_APP = 3 };
 
 // The last upload attempt, not the radio this instant: on battery Wi-Fi
 // is off between sessions, and "offline" on every row would say nothing.
