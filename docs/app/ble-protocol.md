@@ -1,10 +1,10 @@
 ---
 name: BLE-Protocol
 lang: th
-version: 0.7
+version: 0.8
 status: draft
 date: 2026-12-16
-firmware: 0.7.0-dev.73
+firmware: 0.7.0-dev.76
 ---
 
 # mCOLD BLE Protocol (สำหรับทีมแอป)
@@ -12,6 +12,42 @@ firmware: 0.7.0-dev.73
 **สถานะ: เสนอ (protocol 1) ปรับปรุง 7 ต.ค. 2026** เขียนโดยฝั่ง firmware ให้ทีมแอปรับหรือขอแก้ ยังไม่ถือว่าสุดท้ายจนกว่าทีมแอปจะรับ โดยเฉพาะ UUID ที่จะตรึงเมื่อแอปทำตามแล้ว
 
 เอกสารนี้สำหรับทีมแอป ส่วนที่กล่องคุยกับ server ผ่าน MQTT อยู่ใน [`../server/`](../server/README.md) JSON คำขอและคำตอบชุดเดียวกันใช้ได้กับทุกช่องทาง ตอนนี้ใช้ทาง BLE และ USB serial (คำสั่ง `rpc` ใน console สำหรับทดสอบ) ภายหลังจะเพิ่มช่องทางอื่นโดยไม่ต้องเปลี่ยนรูปแบบ
+
+## ใหม่ใน 0.8 (17 ธ.ค. 2026, firmware 0.7.0-dev.76)
+
+**1. พื้นที่เก็บ trip และ `START_TRIP` เมื่อพื้นที่ไม่พอ**
+
+- กล่องใช้พื้นที่เก็บ log ไม่เกิน **6 MB** (ราว 47,600 แถว ≈ 165 วันที่บันทึกทุก 5 นาที)
+- `START_TRIP` เริ่มได้เมื่อมีที่พอสำหรับ **30 วัน** ที่รอบบันทึกปัจจุบัน
+  - trip ที่ server ได้ครบแล้ว กล่องลบเองจากเก่าสุด ไม่ต้องถามใคร
+  - ถ้ายังไม่พอเพราะมี trip ที่ server ยังไม่ได้ กล่องตอบ **`LOG_FULL`** พร้อม `room` บอกว่าจะต้องลบ trip ไหน
+- แอปขึ้นเตือนผู้ใช้ เสนอให้ส่งข้อมูลก่อน (`SEND_TRIPS` แล้วส่งขึ้น server แล้ว `MARK_DELIVERED`) หรือถ้าผู้ใช้ยืนยันว่าลบได้ ส่ง `START_TRIP` ใหม่พร้อม **`"delete_oldest": true`** กล่องจะลบ trip ที่ยังไม่ได้ส่งจากเก่าสุดจนพอ แล้วเริ่ม trip (แถว `DATA_LOST` ใน trip ใหม่บอกว่าลบอะไรไป)
+- `GET_STORAGE_STATUS` มี `room` เหมือนกัน เช็คก่อนได้ว่า `can_start` ไหม (เช่นแสดงคำเตือนตั้งแต่หน้าแรก)
+
+```json
+{"id":17,"ok":false,"err":"LOG_FULL","msg":"no room for a trip: ...",
+ "room":{"need_days":30,"free_days":12,"can_start":false,"enough":true,
+         "delete":[{"trip_id":"…","trip_date":"20261102","trip_number":1,"rows":2900}]}}
+```
+
+| ช่องใน `room` | ความหมาย |
+|---|---|
+| `need_days` | ที่ที่ trip ใหม่ต้องมี (30 วัน) |
+| `free_days` | ที่ที่มีตอนนี้ รวม trip ที่ server ได้แล้ว (ลบได้เอง) |
+| `can_start` | `START_TRIP` ธรรมดาผ่านไหม |
+| `delete` | trip ที่ server ยังไม่ได้ ที่จะถูกลบถ้าส่ง `delete_oldest` (เก่าสุดก่อน) |
+| `enough` | ลบตาม `delete` แล้วพอไหม |
+
+**2. กล่องหลับยาวเมื่อไม่มี trip (ใช้แบต)**
+
+- นอก trip กล่องตื่นเฉพาะเมื่อแตะ NFC หรือเสียบสาย (และวันละครั้งเพื่อเช็คแบต) ไม่ต่อ Wi-Fi เอง ไม่ตื่นเพราะถูกขยับ
+- Wi-Fi เปิดเฉพาะ 5 นาทีหลังจบ trip ถ้าตอนนั้นส่งไม่ได้ ข้อมูลรอ trip ถัดไปจบ หรือให้แอปดึงไปทาง BLE (`SEND_TRIPS`) ตอนแตะ
+- เสียบสาย USB: ต่อ Wi-Fi ค้างเหมือนเดิม (นอก trip)
+
+**3. ตำแหน่งในแต่ละแถว**
+
+- แต่ละแถวใช้อุณหภูมิและเวลา ณ นาทีที่บันทึก แต่รอ GNSS ได้ไม่เกิน 1 นาทีเพื่อใส่ตำแหน่งใหม่ (ถ้าได้) แถวจึงอาจมาถึงแอป/server ช้ากว่าเวลาในแถวได้ถึง 1 นาที
+- trip ใหม่หาตำแหน่งแรกได้นานสุด 10 นาที หลังจากนั้นหาทุกรอบบันทึก
 
 ## ใหม่ใน 0.7 (16 ธ.ค. 2026, firmware 0.7.0-dev.73)
 
@@ -146,7 +182,8 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `NOT_AUTHORIZED` | ต้องผ่าน AUTH ก่อน หรือ AUTH ไม่ผ่าน |
 | `UNSUPPORTED_PROTO` | `proto` ใหม่เกินไป |
 | `ALREADY_ACTIVE` / `NOT_ACTIVE` | สถานะ trip ไม่ให้ทำ |
-| `LOG_FULL`, `NO_LOG`, `FLASH` | พื้นที่เก็บทำไม่ได้ |
+| `LOG_FULL` | `START_TRIP`: พื้นที่ไม่พอ 30 วัน ต้องลบ trip ที่ server ยังไม่ได้ (ดู `room` และ `delete_oldest`) |
+| `NO_LOG`, `FLASH` | พื้นที่เก็บทำไม่ได้ |
 | `NOT_SUPPORTED` | กำหนดไว้แล้ว แต่ firmware นี้ยังไม่มี |
 | `EXISTS` | เพิ่มแล้วซ้ำ: เครือข่ายนั้นมีอยู่แล้ว หรือช่องนั้นมีเครือข่ายอยู่ (`ADD_WIFI`) |
 | `NOT_FOUND` | ช่องที่ระบุว่างอยู่ หรือไม่มีเครือข่ายชื่อนั้น (`EDIT_WIFI`, `DEL_WIFI`) |
@@ -179,7 +216,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `GET_CONFIG` | | | `config`: ทุกค่าพร้อมค่าปัจจุบัน |
 | `SET_CONFIG` | ✎ | `key`, `value` | ตั้งค่าหนึ่งตัว ทาง BLE ตั้งได้เฉพาะ key ใน [`device-settings.md`](device-settings.md) ค่าที่ล็อกระหว่าง trip ตั้งไม่ได้ขณะ trip วิ่ง (`key` ในที่นี้คือ**ชื่อค่าที่ตั้ง** ไม่ใช่รหัสจาก NFC) |
 | `SET_TIME` | ✎ | `utc` (Unix วินาที) | `quality` |
-| `START_TRIP` | ✎ | `low`, `high` (°C); **`utc`** (Unix วินาที เวลาของแอปตอนส่ง แนะนำให้ส่งทุกครั้ง) | `trip_id`, `trip_date`, `trip_number`; ถ้าส่ง `utc` มาจะมี `clock` ด้วย (ดูด้านล่าง) |
+| `START_TRIP` | ✎ | `low`, `high` (°C); **`utc`** (Unix วินาที เวลาของแอปตอนส่ง แนะนำให้ส่งทุกครั้ง); `delete_oldest` (true: ลบ trip ที่ server ยังไม่ได้เพื่อให้มีที่ ใช้หลังผู้ใช้ยืนยันเท่านั้น) | `trip_id`, `trip_date`, `trip_number`; ถ้าส่ง `utc` มาจะมี `clock` ด้วย (ดูด้านล่าง) · `LOG_FULL` มี `room` |
 | `STOP_TRIP` | ✎ | | `trip_id`, `trip_date`, `trip_number` |
 | `ACK_ALARM` | ✎ | | `alarms` ที่ยังค้าง |
 | `LIST_TRIPS` | | | `trips`: `[{"trip_id","trip_date","trip_number","last_seq","sent"}]` เรียงเก่าก่อน; `sent` คือ server ได้ทุกแถวแล้ว; trip ที่ไม่มี `trip_id` ไม่อยู่ในรายการ |
@@ -191,7 +228,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `READ_LOG_CHUNK` | | `trip_id`, `from` (seq), `max` (1–16) | `records`, `next` |
 | `SEND_TRIPS` | ✎ | ไม่ใส่อะไร = ทุก trip ที่จบแล้วและ server ยังไม่ได้ครบ (สูงสุด 16 trip) · หรือ `trip_id` และ `from` (seq ไม่ใส่ = 0) = trip เดียว | `trips`: `[{"trip_id","trip_date","trip_number","from","rows"}]`, `rows` รวม, `more` (ยังมี trip เกิน 16): แผนที่จะส่ง แถวตามมาเป็น event `SEND` ทาง EVENT (ข้อ 7) **ทาง BLE เท่านั้น** ต้อง subscribe EVENT ก่อน `BUSY` ถ้ากำลังส่งอยู่ `ALREADY_ACTIVE` ถ้า `trip_id` คือ trip ที่ยังวิ่ง |
 | `SEND_TRIPS_CANCEL` | ✎ | | `cancelled`: `true` ถ้ามีการส่งค้างอยู่ (จะตามด้วย event `SEND` `state: "cancelled"`) |
-| `GET_STORAGE_STATUS` | | | `sectors`, `used`, `free`, `trips`, `days_left` |
+| `GET_STORAGE_STATUS` | | | `sectors` (ภายในเพดาน 6 MB), `used`, `free`, `trips`, `days_left`, `cap_bytes`, `room` (ดู "ใหม่ใน 0.8") |
 | `SELF_TEST` | | | `health`: อุปกรณ์แต่ละตัวและสถานะ |
 | `REBOOT` | ✎ | | (ตอบก่อน แล้วกล่องรีสตาร์ท) |
 | `GET_SYNC_STATUS` | | | `wifi` (เชื่อมไหม, ssid, rssi, `known`: ชื่อที่รู้จัก), `server` (broker, `pending` แถวค้าง, `last_ack_s`) |
