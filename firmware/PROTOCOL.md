@@ -165,7 +165,8 @@ Errors:
 | `NOT_AUTHORIZED` | needs an authorized session (AUTH), or AUTH failed |
 | `UNSUPPORTED_PROTO` | `proto` too new |
 | `ALREADY_ACTIVE` / `NOT_ACTIVE` | trip state does not allow it |
-| `LOG_FULL`, `NO_LOG`, `FLASH` | storage could not do it |
+| `LOG_FULL` | `START_TRIP`: under 30 days of room in the 6 MiB cap without deleting trips the server lacks; `room` says which (send `delete_oldest`) |
+| `NO_LOG`, `FLASH` | storage could not do it |
 | `NOT_SUPPORTED` | defined, but not in this firmware yet |
 
 Units: temperatures in °C as numbers, times as Unix seconds UTC with a
@@ -182,7 +183,7 @@ A value the device does not have is **absent or `null`, never 0**.
 | `GET_CONFIG` | | | `config`: every setting with its value |
 | `SET_CONFIG` | ✎ | `key`, `value` | over BLE only the keys of `docs/app/device-settings.md`; the trip-locked ones not while a trip runs |
 | `SET_TIME` | ✎ | `utc` (Unix s) | `quality` |
-| `START_TRIP` | ✎ | `low`, `high` (°C); `hyst` (°C, 0.5), `dwell_s` (300) | `trip` |
+| `START_TRIP` | ✎ | `low`, `high` (°C); `utc`; `delete_oldest` (true: trips the server lacks may go for room, after the person agreed) | `trip_id`, `trip_date`, `trip_number`; `LOG_FULL` carries `room` |
 | `STOP_TRIP` | ✎ | | `trip` |
 | `ACK_ALARM` | ✎ | | `alarms` still active |
 | `LIST_TRIPS` | | | `trips`: `[{"trip", "last_seq", "sent"}]`, oldest first; `sent`: the server has every row |
@@ -194,7 +195,7 @@ A value the device does not have is **absent or `null`, never 0**.
 | `READ_LOG_CHUNK` | | `trip`, `from` (seq), `max` (1-16) | `records`, `next` |
 | `SEND_TRIPS` | ✎ | none: every finished trip the server lacks (16 at most); or `trip_id`, `from` (seq, 0) | the plan: `trips` `[{"trip_id","trip_date","trip_number","from","rows"}]`, `rows`, `more`; the rows follow as `SEND` events on EVENT. BLE only, EVENT subscribed; `BUSY` while one runs |
 | `SEND_TRIPS_CANCEL` | ✎ | | `cancelled`: a stream was running (it ends with `SEND` `cancelled`) |
-| `GET_STORAGE_STATUS` | | | `sectors`, `used`, `free`, `trips`, `days_left` |
+| `GET_STORAGE_STATUS` | | | `sectors` (within the cap), `used`, `free`, `trips`, `days_left`, `cap_bytes`, `room` {`need_days`, `free_days`, `can_start`, `enough`, `delete`: [trip ident + `rows`]} |
 | `SELF_TEST` | | | `health`: each device and its state |
 | `REBOOT` | ✎ | | (answered, then the device restarts) |
 | `GET_SYNC_STATUS` | | | `wifi` (connected, ssid, rssi, `known`: names only), `server` (broker, `pending` records, `last_ack_s`) |
@@ -399,16 +400,19 @@ is skipped for the next. With the internet: `status`, rows, and the
 firmware check (below). On battery the radio goes off 30 s after the
 work is done, or at the 5 minutes; on USB it stays up.
 
-On battery the box sleeps between samples and Wi-Fi is off. While rows
-of a finished trip are waiting, it connects for a **session**
-once per `upload_period_s`
-(default 300 s, one sample period): Wi-Fi up, broker connect, `status`,
-batches, then `"0"` on `online` and a clean disconnect. Inside a session
-it waits **10 s** for each ACK; an ACK later than that is too late for
-the session, and the batch goes again next time. A session that gets no
-ACK at all doubles the wait before the next one (10, 20, 40 ... minutes,
-up to 4 hours) -- a server that is not answering would otherwise cost a
-session of radio every five minutes.
+**Sleep long until a trip (0.7.0-dev.76):** on battery the window after
+`STOP_TRIP` is the only session. Rows it could not send wait for the next
+trip's end, or go to the app over BLE at a tap; there is no upload
+schedule, no back-off, and no 6-hour check-in. Out of a trip the box
+wakes only for a tap, USB power, a new image that must reach the broker,
+and `idle_wake_s` (now a day) to look at the battery. Motion no longer
+wakes it (it is still counted at the next wake). `upload_period_s` is
+kept for old clients and unused on battery.
+
+In the window the box connects: Wi-Fi up, broker connect, `status`,
+batches, then `"0"` on `online` and a clean disconnect. It waits
+**10 s** for each ACK; an ACK later than that is lost, and the batch goes
+again at the next window.
 
 So, for the server:
 
@@ -429,6 +433,24 @@ together they order every record of a device.
 When the log fills, the device first deletes trips the server has
 acknowledged in full -- no data lost. Only if there are none does it
 delete the oldest unacknowledged trip, and then it records the loss.
+
+**Cap and room (0.7.0-dev.76).** The log uses at most 6 MiB of its
+9.75 MiB partition (1,536 sectors, ~47,600 rows, ~165 days at 300 s).
+`START_TRIP` needs room for 30 days at the sample period: acknowledged
+trips go for it by themselves; if trips the server lacks stand in the
+way, the answer is `LOG_FULL` with `room`, and `START_TRIP` with
+`delete_oldest: true` deletes them oldest first, each named in a
+`DATA_LOST` row of the new trip. A log that fills during a trip behaves
+as above.
+
+**A sample's position (0.7.0-dev.76).** A sample row has the time and
+temperature of its own moment, but is held up to 60 s for a GNSS fix: a
+fix in the minute before it, or one that comes within the minute after,
+goes in the row; otherwise the last known position (`gnssstate` last).
+Any other row, `STOP_TRIP` or sleep writes a held sample first. A trip's
+first GNSS session searches up to 10 minutes and does not give up early
+indoors; later ones are the usual short sessions, one per sample period
+(at most every `gnss_period_s`).
 
 ### Firmware updates (OTA)
 
@@ -462,9 +484,9 @@ running -- an image not signed with the project key is refused), and
 after the reboot it must reach the broker within 3 minutes or the
 bootloader goes back to the old image, which then says `rolled_back`.
 It waits (`deferred`) while a trip runs or the battery is under 30 %,
-and goes ahead by itself once both allow. On battery with nothing to
-send it still checks in every 6 hours, so a box between trips sees a
-firmware message too.
+and goes ahead by itself once both allow. On battery a box between
+trips sees a firmware message at its next trip's end (0.7.0-dev.76: no
+check-in), or when plugged in.
 
 **Check after a trip (0.7.0-dev.71).** Once the internet is found after
 a trip, the box GETs a check URL once per network: NVS `check` (console

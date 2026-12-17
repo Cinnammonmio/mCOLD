@@ -739,28 +739,19 @@ void battery_pass(void) {
     // reports must not stop the upload.
     if (!pm_is_done(Duty::Trip) && esp_timer_get_time() < 10000000) return;
     const bool can = g_host[0] && net_configured();
-    const uint32_t n = can ? pending() : 0;
-    // Records waiting, on their schedule (which backs off); a check-in now
-    // and then with nothing to send, so a status and a firmware message
-    // still reach a box that is not on a trip; and at once for a new image
-    // that has to reach the broker to be kept.
-    TripStatus ts;
-    trip_status(&ts);
-    // Rows of finished trips, and while a trip runs its status, on the
-    // upload schedule (which backs off when nobody answers).
     // (A running trip never gets here: quiet_for_trip.)
-    const bool sched = n && (!g_plan.next_at || (int32_t)(t - g_plan.next_at) >= 0);
-    const bool records = can && sched;
-    const bool checkin = can && (!g_plan.checkin_at || (int32_t)(t - g_plan.checkin_at) >= 0);
+    // Sleep long until a trip (decided 2026-12-17): on battery the radio
+    // comes up only in the window after a trip ends, and for a new image
+    // that has to reach the broker to be kept. No upload schedule, no
+    // check-in: rows a window could not send wait for the next trip's end,
+    // or go to the app over BLE (SEND_TRIPS) at a tap.
     const bool urgent = can && ota_needs_broker();
     const bool after = g_after.on && net_configured();
-    if (!records && !checkin && !urgent && !after) {
+    if (!urgent && !after) {
       g_after.on = false;
       stop_client();          // left over from USB power
       if (!debug_on()) net_want(false);
-      uint32_t at = n ? g_plan.next_at : 0;
-      if (can && (!at || (int32_t)(g_plan.checkin_at - at) < 0)) at = g_plan.checkin_at;
-      pm_next(Duty::Uplink, at);
+      pm_next(Duty::Uplink, 0);
       pm_done(Duty::Uplink);
       return;
     }
@@ -774,10 +765,9 @@ void battery_pass(void) {
     pm_hold(Hold::Uplink, true);
     pm_no_light_sleep(true);    // Wi-Fi and the broker, without naps in between
     net_want(true);
-    printf("[uplink] session: %lu rows waiting%s\n", (unsigned long)n,
+    printf("[uplink] session: %lu rows waiting%s\n", (unsigned long)pending(),
            after ? " (the trip ended: up to 5 min to find the internet)"
-           : urgent ? ", a new image to confirm"
-           : !records ? " (check-in)" : "");
+                 : ", a new image to confirm");
   }
 
   // After a trip: networks in turn until one reaches the internet, then the

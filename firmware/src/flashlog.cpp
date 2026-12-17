@@ -62,6 +62,7 @@ struct SecInfo {
 const FlashIf *g_flash = nullptr;
 SecInfo *g_sec = nullptr;
 uint32_t g_count = 0;
+uint32_t g_cap = 0;          // 0: the whole partition
 uint32_t g_next_sector_seq = 1;
 int32_t g_head = -1;              // sector being written, -1: none
 uint32_t g_head_slot = 0;         // next slot to write in it
@@ -228,6 +229,11 @@ LogErr open_sector(uint32_t trip) {
     }
   }
   if (pick < 0) return LogErr::Full;
+  if (g_cap && g_cap < g_count) {
+    uint32_t used = 0;
+    for (uint32_t k = 0; k < g_count; k++) used += g_sec[k].state == Sec::Used;
+    if (used >= g_cap) return LogErr::Full;
+  }
   const uint32_t i = (uint32_t)pick;
 
   if (!g_flash->erase(g_flash->ctx, sector_off(i), LOG_SECTOR)) {
@@ -438,13 +444,27 @@ LogErr flashlog_erase_trip(uint32_t trip) {
   return e;
 }
 
+void flashlog_set_cap(uint32_t sectors) { g_cap = sectors; }
+uint32_t flashlog_cap(void) { return g_cap; }
+
+uint32_t flashlog_trip_sectors(uint32_t trip) {
+  if (!g_lock) return 0;
+  Lock l;
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < g_count; i++) {
+    if (g_sec[i].state == Sec::Used && g_sec[i].trip == trip) n++;
+  }
+  return n;
+}
+
 void flashlog_stats(LogStats *out) {
   if (!out) return;
   memset(out, 0, sizeof(*out));
   if (!g_lock) return;
   Lock l;
   if (!g_flash) return;
-  out->sectors = g_count;
+  out->partition = g_count;
+  out->sectors = g_cap && g_cap < g_count ? g_cap : g_count;
   for (uint32_t i = 0; i < g_count; i++) {
     switch (g_sec[i].state) {
       case Sec::Free:  out->free++; break;
@@ -452,6 +472,10 @@ void flashlog_stats(LogStats *out) {
       case Sec::Dirty: out->dirty++; break;
     }
   }
+  // Within the cap: what is left of it, dirty sectors counted first.
+  const uint32_t room = out->sectors > out->used ? out->sectors - out->used : 0;
+  if (out->dirty > room) out->dirty = room;
+  out->free = room - out->dirty < out->free ? room - out->dirty : out->free;
   // Distinct trips, counted at the first sector of each.
   for (uint32_t i = 0; i < g_count; i++) {
     if (g_sec[i].state != Sec::Used) continue;

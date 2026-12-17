@@ -383,6 +383,28 @@ void t_garbage(void) {
   CHECK(intact(A, 7 * LOG_SLOTS));
 }
 
+// The cap (6 MiB of the partition on the box): Full at the cap with free
+// sectors left beyond it, and room again once a trip goes.
+void t_cap(void) {
+  g_test = "cap below the partition";
+  blank(8);
+  const uint32_t before = flashlog_cap();
+  flashlog_set_cap(3);
+  for (uint32_t i = 0; i < 2 * LOG_SLOTS; i++) CHECK(add(A, nullptr) == LogErr::Ok);
+  for (uint32_t i = 0; i < LOG_SLOTS; i++) CHECK(add(B, nullptr) == LogErr::Ok);
+  CHECK(add(B, nullptr) == LogErr::Full);     // 3 sectors used: the cap
+  LogStats s;
+  flashlog_stats(&s);
+  CHECK(s.sectors == 3 && s.partition == 8 && s.used == 3 && s.free == 0 && s.dirty == 0);
+  CHECK(flashlog_trip_sectors(A) == 2 && flashlog_trip_sectors(B) == 1);
+  CHECK(flashlog_erase_trip(A) == LogErr::Ok);
+  uint32_t seq;
+  CHECK(add(B, &seq) == LogErr::Ok && seq == LOG_SLOTS);
+  power_on();
+  CHECK(intact(B, LOG_SLOTS + 1));
+  flashlog_set_cap(before);
+}
+
 void t_rejects(void) {
   g_test = "bad arguments";
   blank(4);
@@ -410,7 +432,7 @@ int flashlog_selftest(void) {
       {t_empty}, {t_roundtrip}, {t_reboot_resumes}, {t_from_seq},
       {t_torn_record}, {t_torn_header}, {t_empty_sector_after_cut},
       {t_two_trips}, {t_erase_trip}, {t_torn_erase}, {t_full},
-      {t_wrap}, {t_garbage}, {t_rejects},
+      {t_wrap}, {t_garbage}, {t_cap}, {t_rejects},
   };
   for (auto &t : tests) {
     const int before = g_fail;

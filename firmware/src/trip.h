@@ -44,7 +44,20 @@ struct TripParams {
   uint16_t hyst_c10;        // must come back this far inside to clear
   uint16_t dwell_s;         // must stay outside this long to raise
   uint16_t door_alarm_s;    // door open longer than this raises; 0 = never
+  // START_TRIP only: finished trips the server does not have yet may be
+  // deleted to make room (the app asked the person first). See trip_room.
+  bool delete_oldest;
 };
+
+// The log is capped at 6 MiB of its 9.75 MiB partition (decided
+// 2026-12-17), and a trip starts only with room for TRIP_ROOM_DAYS at
+// the sample period. Trips the server has in full are deleted for that
+// room by themselves, oldest first; trips it has not are deleted only
+// when START_TRIP says delete_oldest (LOG_FULL otherwise). A trip that
+// fills the log while it runs still takes the oldest trip, as before
+// (§9.6), with a DATA_LOST row.
+static const uint32_t TRIP_LOG_CAP_BYTES = 6u * 1024 * 1024;
+static const uint32_t TRIP_ROOM_DAYS = 30;
 
 enum class TripErr : uint8_t {
   Ok = 0,
@@ -121,8 +134,31 @@ void trip_before_sleep(void);
 // none is waiting. The box must be awake then to raise it on time.
 uint32_t trip_next_check(void);
 
-// Writes a sample if a trip is running. The caller decides when.
+// Takes a sample if a trip is running: the time, the temperature and
+// the rest are this moment's. The caller decides when. The row is held
+// (in RAM) for its position: written at once if a fix is fresh, else
+// when one comes or TRIP_GNSS_WAIT_MS has passed (decided 2026-12-17) --
+// see trip_sample_waiting. Any other row, a stop, or sleep writes it
+// first, as it is.
 void trip_sample(void);
+static const uint32_t TRIP_GNSS_WAIT_MS = 60000;
+// A sample is held: true, with the mono_ms() it was taken at.
+bool trip_sample_waiting(uint32_t *taken_at);
+// Writes the held sample with the newest position there is.
+void trip_sample_commit(void);
+
+// The room a new trip needs, and what START_TRIP would have to delete to
+// find it: finished trips the server does not have, oldest first.
+struct TripRoom {
+  uint32_t need;          // sectors a trip needs (TRIP_ROOM_DAYS)
+  uint32_t free;          // sectors free now, within the cap
+  uint32_t reclaimable;   // in trips the server has in full
+  int n;                  // trips that would be deleted (0: none needed)
+  bool enough;            // deleting those n makes the room
+  uint32_t trips[8];      // their ids, oldest first
+  uint32_t rows[8];
+};
+void trip_room(TripRoom *out);
 
 // A trip's identity from its header, by the log's own id (false: not
 // found, or from before format 5), and the other way round from the

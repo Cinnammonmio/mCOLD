@@ -65,7 +65,7 @@ constexpr Field FIELDS[] = {
     F(buzzer_enabled, 0, 1, 1, ""),
     F(buzzer_volume, 1, 100, 100, "%"),
     F(sleep_en, 0, 1, 1, ""),
-    F(idle_wake_s, 300, 86400, 3600, "s"),
+    F(idle_wake_s, 300, 86400, 86400, "s"),   // 2026-12-17: once a day, no trip: sleep long
     F(gnss_period_s, 300, 86400, 300, "s"),
     F(upload_period_s, 60, 86400, 300, "s"),
     F(sleep_usb, 0, 1, 0, ""),

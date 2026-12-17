@@ -38,6 +38,35 @@ To cut a release:
 
 P7, power: in progress.
 
+- **Sleep long, a capped log, a position per row, no motion wake**
+  (2026-12-17, decided with the user):
+  - On battery out of a trip the box sleeps: the only session is the
+    5-minute window after `STOP_TRIP`; no upload schedule, no back-off, no
+    6-hour check-in. Rows it could not send wait for the next trip's end
+    or a tap (SEND_TRIPS). GNSS only in a trip. `idle_wake_s` default
+    3600 -> 86400 (a battery look once a day). USB power unchanged.
+  - The accelerometer no longer wakes the box (EXT0 armed only for the
+    bench's `tap_test`) and motion opens no lights window; motion is
+    still counted into the next row.
+  - Log capped at 6 MiB (`flashlog_set_cap`, 1,536 of 2,496 sectors, OTA
+    safe, nothing erased). `START_TRIP` needs 30 days of room at the
+    sample period: acknowledged trips are deleted for it by themselves;
+    else `LOG_FULL` with `room` (`need_days`, `free_days`, `can_start`,
+    `enough`, `delete`), and `delete_oldest: true` deletes the unsent ones
+    oldest first, with DATA_LOST rows in the new trip.
+    `GET_STORAGE_STATUS` has `cap_bytes` and `room`. New on-device test
+    "cap below the partition"; `logtest` 15/15 on box 002.
+  - A sample is held up to 60 s for a GNSS fix (its time and temperature
+    are its own moment's). A trip's first GNSS session searches up to 10
+    minutes, without the 60 s "nothing heard" give-up, and starts at once.
+    Motion no longer brings a session forward.
+  - Box 002: rows every 120 s, each written 60 s later indoors with its
+    own time; first row waits for the trip's first session.
+  - Found, not changed: unplugged after a full charge the shown percent
+    (`soc_source 0`, voltage) fell 100 -> 93 in 3 minutes for 8 mAh drawn
+    (counted 99.6 %) and jumped back on the charger. `soc_source 1` keeps
+    the count. 0.7.0-dev.76.
+
 - **The server's check path** (2026-12-16): the version check after a trip
   now GETs `https://api.siamatic.work/tlog/api/v1/devices/<sn>/firmware/latest` by default, `<sn>` replaced by the box's SN (also in a
   URL set with `ota check URL`). The answer's format is not agreed yet, so

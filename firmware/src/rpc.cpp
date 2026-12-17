@@ -200,6 +200,32 @@ void add_trip_ident(cJSON *o, const RowHeader &h) {
   add_trip_ident(o, u, h.date, h.number);
 }
 
+// Room for a new trip (trip_room): `room` in LOG_FULL and GET_STORAGE_STATUS.
+// can_start: START_TRIP goes through as it is; else it needs delete_oldest
+// (`delete` lists what would go), or cannot (enough false).
+void add_room(cJSON *o) {
+  TripRoom r;
+  trip_room(&r);
+  const double per_day = 86400.0 / (config().sample_period_s ? config().sample_period_s : 300) / LOG_SLOTS;
+  cJSON *j = cJSON_AddObjectToObject(o, "room");
+  cJSON_AddNumberToObject(j, "need_days", TRIP_ROOM_DAYS);
+  cJSON_AddNumberToObject(j, "free_days", floor((r.free + r.reclaimable) / per_day));
+  cJSON_AddBoolToObject(j, "can_start", r.n == 0);
+  cJSON_AddBoolToObject(j, "enough", r.enough);
+  cJSON *d = cJSON_AddArrayToObject(j, "delete");
+  for (int i = 0; i < r.n; i++) {
+    RowHeader h;
+    cJSON *t = cJSON_CreateObject();
+    if (trip_info(r.trips[i], &h)) {
+      add_trip_ident(t, h);
+    } else {
+      add_trip_ident(t, "", 0, 0);
+    }
+    cJSON_AddNumberToObject(t, "rows", r.rows[i]);
+    cJSON_AddItemToArray(d, t);
+  }
+}
+
 // The request's trip_id, as the box's own id and its header. False, with
 // the answer to send, if there is none or the box does not have it.
 bool req_trip(uint32_t id, const cJSON *req, uint32_t *internal, RowHeader *h, cJSON **err) {
@@ -407,8 +433,10 @@ cJSON *c_start(uint32_t id, const cJSON *req, RpcSession *) {
   // The dwell time and the hysteresis are the box's config (alarm_dwell_s,
   // alarm_hyst_c10), not the app's per trip; `hyst` and `dwell_s` sent by an
   // older app are ignored.
+  const cJSON *del = cJSON_GetObjectItemCaseSensitive(req, "delete_oldest");
   const TripParams p = {(int16_t)lround(lo * 10), (int16_t)lround(hi * 10),
-                        (uint16_t)config().alarm_hyst_c10, (uint16_t)config().alarm_dwell_s, 0};
+                        (uint16_t)config().alarm_hyst_c10, (uint16_t)config().alarm_dwell_s, 0,
+                        cJSON_IsTrue(del) != 0};
 
   // The app's clock (decided 2026-10-09): `utc`, Unix seconds, lets the box
   // check its RTC before the trip is stamped. A difference beyond a few
@@ -461,7 +489,9 @@ cJSON *c_start(uint32_t id, const cJSON *req, RpcSession *) {
   const TripErr e = trip_start(p, &trip);
   if (e != TripErr::Ok) {
     cJSON_Delete(clock);
-    return fail(id, trip_err_code(e), trip_err_name(e));
+    cJSON *f = fail(id, trip_err_code(e), trip_err_name(e));
+    if (e == TripErr::LogFull) add_room(f);
+    return f;
   }
   if (e != TripErr::Ok) return fail(id, trip_err_code(e), trip_err_name(e));
   if (nvs_open("rpc", NVS_READWRITE, &h) == ESP_OK) {
@@ -816,6 +846,8 @@ cJSON *c_storage(uint32_t id, const cJSON *, RpcSession *) {
   cJSON_AddNumberToObject(o, "days_left",
                           floor((double)(s.free + s.dirty) * LOG_SLOTS *
                                 config().sample_period_s / 86400.0));
+  cJSON_AddNumberToObject(o, "cap_bytes", (double)s.sectors * LOG_SECTOR);
+  add_room(o);
   return o;
 }
 

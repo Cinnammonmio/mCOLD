@@ -53,7 +53,6 @@ const uint32_t STALE_NEXT_MS = 30000;
 // One motion wake a minute. A box being carried would otherwise boot
 // every few seconds; the accelerometer latches what happens meanwhile
 // and the next wake collects it.
-const uint32_t MOTION_REARM_MS = 60000;
 
 // ---- carried through deep sleep (lost on any other reset) ---------------
 
@@ -237,12 +236,13 @@ void report(uint32_t sleep_ms, uint32_t awake, const char *motion, const char *n
     // Without this, a tap within a minute of unplugging did nothing, and a
     // knock just before sleep waited for the next timer wake (2026-10-06).
     const bool taps = config().tap_test;
-    const bool rearm = taps || !g_kept.motion_wake_at || t - g_kept.motion_wake_at >= MOTION_REARM_MS;
-    if (rearm && (taps || gpio_get_level((gpio_num_t)PIN_ACC_INT1) == 0)) {
+    // Motion wakes the box no more (decided 2026-12-17): it is still
+    // counted, latched until the next wake, but a box carried about sleeps
+    // on. Only the bench's tap commands arm it.
+    (void)t;
+    if (taps) {
       esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_ACC_INT1, 1);
-      armed_motion = "yes";
-    } else if (!rearm) {
-      armed_motion = "resting";
+      armed_motion = "yes (tap_test)";
     }
     // PG# and the tag's GPO are both active low: one EXT1 group, wake
     // on any low. Each is armed only while it is high, or the chip

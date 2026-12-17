@@ -22,6 +22,8 @@
 #include "record.h"
 #include "timekeep.h"
 
+void commit_held(void);
+
 namespace {
 
 const char *NS = "trip";
@@ -164,6 +166,22 @@ float calibrated(float c);
 // The state of the box now, as a row: every row -- a sample or an event
 // -- carries it, so each one reads on its own (decided 2026-10-05).
 // Takes the motion count with it.
+// The position columns: the newest fix there is.
+void set_gnss(LogRow *r, uint32_t t) {
+  // gnss_last_fix() is true once there has been a fix; its `valid` is the
+  // latest sentence's, false as soon as the sky is lost, while the
+  // position and at_ms stay those of the last real fix. Requiring `valid`
+  // here gave null indoors right after a fix (box 002, 2026-10-05): the
+  // last known position goes in, marked "last".
+  GnssFix f;
+  if (gnss_last_fix(&f)) {
+    const uint32_t age = f.at_ms ? t - f.at_ms : UINT32_MAX;
+    r->gnss = f.valid && age <= (uint32_t)config().sample_period_s * 1000 ? GNSS_FIX : GNSS_LAST;
+    r->lat_e7 = (int32_t)llround(f.lat_deg * 1e7);
+    r->lon_e7 = (int32_t)llround(f.lon_deg * 1e7);
+  }
+}
+
 LogRow snapshot(uint8_t event, int32_t detail) {
   LogRow r = {};
   TimeStamp ts;
@@ -178,18 +196,7 @@ LogRow snapshot(uint8_t event, int32_t detail) {
   const bool fresh = g_temp_at && t - g_temp_at <= 60000 && g_temp_st == TempStatus::Ok;
   r.temp_c100 = fresh ? (int16_t)lroundf(calibrated(g_temp_c) * 100.0f) : I16_NONE;
   r.alarms = (uint8_t)g_alarms;
-  // gnss_last_fix() is true once there has been a fix; its `valid` is the
-  // latest sentence's, false as soon as the sky is lost, while the
-  // position and at_ms stay those of the last real fix. Requiring `valid`
-  // here gave null indoors right after a fix (box 002, 2026-10-05): the
-  // last known position goes in, marked "last".
-  GnssFix f;
-  if (gnss_last_fix(&f)) {
-    const uint32_t age = f.at_ms ? t - f.at_ms : UINT32_MAX;
-    r.gnss = f.valid && age <= (uint32_t)config().sample_period_s * 1000 ? GNSS_FIX : GNSS_LAST;
-    r.lat_e7 = (int32_t)llround(f.lat_deg * 1e7);
-    r.lon_e7 = (int32_t)llround(f.lon_deg * 1e7);
-  }
+  set_gnss(&r, t);
   r.motion = g_motion_since_row;
   r.battery = g_have_pwr && g_pwr.cell_valid ? (uint8_t)lroundf(g_pwr.soc_percent) : 0xFF;
   r.internet = g_link;
@@ -264,9 +271,70 @@ bool evict_one(bool notice_first, Loss *out) {
   return false;
 }
 
+// ---- room for a new trip (decided 2026-12-17) -------------------------
+
+uint32_t room_need(void) {
+  const uint32_t sp = config().sample_period_s ? (uint32_t)config().sample_period_s : 300;
+  const uint32_t rows = TRIP_ROOM_DAYS * 86400u / sp;
+  uint32_t need = (rows + LOG_SLOTS - 1) / LOG_SLOTS + 1;   // + the last part-filled one
+  LogStats s;
+  flashlog_stats(&s);
+  return need < s.sectors ? need : s.sectors;
+}
+
+uint32_t room_free(void) {
+  LogStats s;
+  flashlog_stats(&s);
+  return s.free + s.dirty;
+}
+
+bool acked(uint32_t trip) { return g_ret.fully_acked && g_ret.fully_acked(trip); }
+
+// The trip ids present, oldest first, but the running one.
+int finished_trips(uint32_t *out, int max) {
+  uint32_t t[64];
+  const int n = flashlog_trips(t, 64);
+  int k = 0;
+  for (int i = 0; i < n && k < max; i++) {
+    if (g_active && t[i] == g_id) continue;
+    out[k++] = t[i];
+  }
+  return k;
+}
+
+void plan_room(TripRoom *o) {
+  *o = {};
+  o->need = room_need();
+  o->free = room_free();
+  uint32_t t[64];
+  const int n = finished_trips(t, 64);
+  for (int i = 0; i < n; i++) {
+    if (acked(t[i])) o->reclaimable += flashlog_trip_sectors(t[i]);
+  }
+  uint32_t have = o->free + o->reclaimable;
+  for (int i = 0; i < n && have < o->need && o->n < 8; i++) {
+    if (acked(t[i])) continue;
+    o->trips[o->n] = t[i];
+    o->rows[o->n] = flashlog_read(t[i], 0, nullptr, nullptr, nullptr);
+    have += flashlog_trip_sectors(t[i]);
+    o->n++;
+  }
+  o->enough = have >= o->need;
+}
+
 // `starting`: this is the trip's header, which must be record 0.
+// A sample waiting for its position (trip_sample).
+struct Held {
+  bool on;
+  uint32_t at;      // mono_ms() it was taken
+  LogRow r;
+};
+Held g_held = {};
+
 TripErr put(const LogRow &r, const RowHeader *h = nullptr, const RowSummary *sum = nullptr,
             bool starting = false) {
+  // Rows stay in the order they were taken: a held sample goes first.
+  if (g_held.on) commit_held();
   uint8_t buf[LOG_PAYLOAD_MAX];
   const size_t n = row_encode(r, h, sum, buf, sizeof(buf));
   if (!n) return TripErr::Flash;
@@ -288,6 +356,7 @@ TripErr put(const LogRow &r, const RowHeader *h = nullptr, const RowSummary *sum
 // An event row, during a trip.
 void event(uint8_t ev, int32_t detail = 0) {
   if (!g_active) return;
+  commit_held();          // before this row's snapshot takes the motion count
   put(snapshot(ev, detail));
 }
 
@@ -502,6 +571,7 @@ void trip_note_power_off(uint16_t cell_mv) {
 void trip_before_sleep(void) {
   if (!g_mx) return;
   Lock l;
+  commit_held();          // RAM does not survive deep sleep
   g_kept = {KEPT_MAGIC, g_active ? g_id : 0, g_temp_st, g_temp_c, g_temp_at,
             g_probe_bad_since, g_probe_fault_logged, g_motion_since_row, g_usb, g_link,
             g_high_since, g_low_since};
@@ -549,6 +619,39 @@ TripErr trip_start(const TripParams &p, uint32_t *id_out) {
   flashlog_stats(&s);
   if (!s.sectors) return TripErr::NoLog;
 
+  // Room for TRIP_ROOM_DAYS. Trips the server has in full go first, by
+  // themselves; trips it has not only when the app says so.
+  TripRoom room;
+  plan_room(&room);
+  Loss lost[8];
+  int nlost = 0;
+  if (room.free < room.need) {
+    if (room.n && !p.delete_oldest) return TripErr::LogFull;
+    uint32_t t[64];
+    const int n = finished_trips(t, 64);
+    bool was_acked[64];
+    for (int i = 0; i < n; i++) was_acked[i] = acked(t[i]);
+    for (int i = 0; i < n && room_free() < room.need; i++) {
+      if (!was_acked[i]) continue;
+      if (flashlog_erase_trip(t[i]) != LogErr::Ok) return TripErr::Flash;
+      if (g_ret.forget) g_ret.forget(t[i]);
+      printf("[trip] room for a new trip: reclaimed trip %08lX, already on the server\n",
+             (unsigned long)t[i]);
+    }
+    for (int i = 0; p.delete_oldest && i < n && room_free() < room.need; i++) {
+      if (was_acked[i]) continue;
+      const uint32_t rows = flashlog_read(t[i], 0, nullptr, nullptr, nullptr);
+      if (flashlog_erase_trip(t[i]) != LogErr::Ok) return TripErr::Flash;
+      if (g_ret.forget) g_ret.forget(t[i]);
+      if (nlost < 8) lost[nlost++] = {t[i], rows, false, true};
+      g_lost_trips++;
+      nvs_put("lost", g_lost_trips);
+      printf("[trip] room for a new trip: deleted trip %08lX (%lu records, not on the server)\n",
+             (unsigned long)t[i], (unsigned long)rows);
+    }
+    if (room_free() < room.need) return TripErr::LogFull;
+  }
+
   const uint32_t id = next_id();
   g_id = id;
   g_p = p;
@@ -594,6 +697,8 @@ TripErr trip_start(const TripParams &p, uint32_t *id_out) {
   nvs_put("active", id);
   g_active = true;
   g_last_id = id;
+  // What was deleted for the room, said in the trip that took it (§9.6).
+  for (int i = 0; i < nlost; i++) write_loss(lost[i]);
   if (id_out) *id_out = id;
   return TripErr::Ok;
 }
@@ -602,6 +707,7 @@ TripErr trip_stop(uint8_t reason) {
   if (!g_mx) return TripErr::NotActive;
   Lock l;
   if (!g_active) return TripErr::NotActive;
+  commit_held();          // the last sample counts in the summary
 
   RowSummary sum = {};
   sum.reason = reason;
@@ -707,11 +813,12 @@ void trip_tick(void) {
   }
 }
 
-void trip_sample(void) {
-  if (!g_mx) return;
-  Lock l;
-  if (!g_active) return;
-  const LogRow r = snapshot(RE_SAMPLE, 0);
+void commit_held(void) {
+  if (!g_held.on) return;
+  g_held.on = false;
+  LogRow r = g_held.r;
+  set_gnss(&r, now_ms());
+  r.motion = g_motion_since_row;    // what came while it waited counts too
   if (put(r) != TripErr::Ok) return;
   g_t.samples++;
   if (r.temp_c100 != I16_NONE) {
@@ -719,6 +826,32 @@ void trip_sample(void) {
     if (!g_t.have_temp || r.temp_c100 > g_t.max_c100) g_t.max_c100 = r.temp_c100;
     g_t.have_temp = true;
   }
+}
+
+void trip_sample(void) {
+  if (!g_mx) return;
+  Lock l;
+  if (!g_active) return;
+  if (g_held.on) commit_held();
+  g_held = {true, now_ms(), snapshot(RE_SAMPLE, 0)};
+  // A fix from the last minute is this sample's: no wait.
+  GnssFix f;
+  if (gnss_last_fix(&f) && f.valid && f.at_ms && g_held.at - f.at_ms <= TRIP_GNSS_WAIT_MS) {
+    commit_held();
+  }
+}
+
+bool trip_sample_waiting(uint32_t *taken_at) {
+  if (!g_mx) return false;
+  Lock l;
+  if (g_held.on && taken_at) *taken_at = g_held.at;
+  return g_held.on;
+}
+
+void trip_sample_commit(void) {
+  if (!g_mx) return;
+  Lock l;
+  commit_held();
 }
 
 void trip_status(TripStatus *out) {
@@ -792,7 +925,7 @@ const char *trip_err_name(TripErr e) {
     case TripErr::NotActive:     return "no trip is running";
     case TripErr::BadParams:     return "parameters out of range";
     case TripErr::NoLog:         return "trip log unavailable";
-    case TripErr::LogFull:       return "log full and nothing may be deleted";
+    case TripErr::LogFull:       return "no room for a trip: delete_oldest deletes trips the server lacks (room)";
     case TripErr::Flash:         return "flash error";
     case TripErr::BatteryLow:    return "battery too low to start a trip: charge first";
   }
@@ -810,3 +943,11 @@ const char *alarm_name(uint8_t a) {
 }
 
 void trip_set_retention(const TripRetention &r) { g_ret = r; }
+
+void trip_room(TripRoom *out) {
+  if (!out) return;
+  *out = {};
+  if (!g_mx) return;
+  Lock l;
+  plan_room(out);
+}

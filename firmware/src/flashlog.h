@@ -82,8 +82,9 @@ struct LogRecord {
 typedef bool (*LogVisitor)(const LogRecord &r, void *ctx);
 
 struct LogStats {
-  uint32_t sectors;        // in the partition
-  uint32_t free;           // erased or reusable
+  uint32_t sectors;        // that may be used: the cap (flashlog_set_cap)
+  uint32_t partition;      // in the partition
+  uint32_t free;           // erased or reusable, within the cap
   uint32_t used;           // holding a trip's records
   uint32_t dirty;          // header unreadable: torn mid-open, reusable
   uint32_t trips;          // distinct trips with at least one sector
@@ -121,6 +122,17 @@ int flashlog_trips(uint32_t *out, int max);
 LogErr flashlog_erase_trip(uint32_t trip);
 
 void flashlog_stats(LogStats *out);
+
+// At most this many sectors hold records (decided 2026-12-17: 6 MiB of
+// the 9.75 MiB partition). Past it, append says Full exactly as if the
+// partition were full, and the caller reclaims. 0: the whole partition.
+// A cap under what is already used deletes nothing: writing stops until
+// trips go.
+void flashlog_set_cap(uint32_t sectors);
+uint32_t flashlog_cap(void);
+
+// Sectors holding `trip`'s records.
+uint32_t flashlog_trip_sectors(uint32_t trip);
 
 const char *log_err_name(LogErr e);
 

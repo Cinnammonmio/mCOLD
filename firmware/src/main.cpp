@@ -177,21 +177,18 @@ struct GnssPlan {
   uint32_t magic;
   uint32_t next_at;         // mono_ms(); 0: due now
   uint8_t misses;           // sessions in a row without a fix
-  uint32_t motion_at;       // mono_ms() of the last try motion brought forward; 0: none
+  uint32_t long_trip;       // the trip that had its first, long session; 0: none
 };
-const uint32_t GNSS_PLAN_MAGIC = 0x47504C32;   // "GPL2"
+const uint32_t GNSS_PLAN_MAGIC = 0x47504C33;   // "GPL3"
 RTC_DATA_ATTR GnssPlan g_gnss_plan;
 
-// Motion after a session that found nothing (decided 2026-10-24). A trip
-// started indoors finds no sky; the session gives up and the next is a
-// period away, doubled -- an hour -- so a box then carried out into the
-// open had its receiver off the whole walk (a ten-minute walk with no
-// satellites, 2026-10-24). Now, on battery during a trip, motion after a
-// failed session brings the next one forward to a minute from then: time
-// to get outside. At most once in ten minutes, so a box jolting in a van
-// does not keep the receiver on.
-const uint32_t GNSS_MOTION_DELAY_MS = 60000;
-const uint32_t GNSS_MOTION_GAP_MS = 600000;
+// A trip's first session searches up to ten minutes, and does not give
+// up on hearing nothing (decided 2026-12-17): the box may be carried out
+// of a building after the trip starts. Later sessions are the usual
+// short ones. After a reset (RTC memory gone) the trip gets one again.
+// Motion no longer brings a session forward: the accelerometer does not
+// wake the box (decided 2026-12-17).
+const uint32_t GNSS_FIRST_SESSION_MS = 600000;
 
 bool trip_active(void) {
   TripStatus s;
@@ -199,22 +196,6 @@ bool trip_active(void) {
   return s.active;
 }
 
-void gnss_note_motion(void) {
-  if (g_gnss_plan.magic != GNSS_PLAN_MAGIC || !g_gnss_plan.misses || pm_external_power()) return;
-  TripStatus s;
-  trip_status(&s);
-  if (!s.active) return;
-  const uint32_t t = now_ms();
-  if (g_gnss_plan.motion_at && (uint32_t)(t - g_gnss_plan.motion_at) < GNSS_MOTION_GAP_MS) return;
-  uint32_t at = t + GNSS_MOTION_DELAY_MS;
-  if (!at) at = 1;
-  if (g_gnss_plan.next_at && (int32_t)(g_gnss_plan.next_at - at) <= 0) return;   // sooner anyway
-  g_gnss_plan.next_at = at;
-  g_gnss_plan.motion_at = t ? t : 1;
-  pm_next(Duty::Gnss, at);
-  printf("[gnss] moved after a session without a fix: next try in %lu s\n",
-         (unsigned long)(GNSS_MOTION_DELAY_MS / 1000));
-}
 // On battery: a module that had a fix in the last four hours keeps its
 // ephemeris in the backup domain (GNSS VBAT is on 3V3_MAIN) and fixes in
 // seconds; a minute and a half is plenty. Without one, three minutes.
@@ -272,9 +253,8 @@ void report_motion(const AccelEvent &ev, const char *when) {
          ev.y ? " Y" : "", ev.z ? " Z" : "", ev.raw_src, ev.tap_src,
          (unsigned long)accel_event_count());
   fflush(stdout);
-  // Someone is handling the box: worth showing them its status for a
-  // little while, within the hourly budget.
-  indicate_attention();
+  // No attention window for motion (decided 2026-12-17): the lights save
+  // the battery; a tap on the tag still opens one.
 }
 
 // ---- tap commands (tap_test: a bench aid, never in the product) ------
@@ -419,7 +399,6 @@ void task_sensors(void *) {
         } else {
           report_motion(ev, "");
           trip_note_motion(ev);
-          gnss_note_motion();
           handle_tap(ev);
         }
       }
@@ -473,11 +452,24 @@ void task_sensors(void *) {
 // trigger one, is trip policy (P3); these numbers only keep P1 honest
 // about power and give the driver something real to do.
 
-bool gnss_wanted(bool battery) {
-  if (!battery) return true;
+// A session is running: a held sample may wait for it (trip_sample).
+volatile bool g_gnss_on = false;
+
+// The running trip has not had its first, long session yet: one is about
+// to start, and the GNSS task starts it at once.
+bool gnss_first_pending(void) {
   TripStatus s;
   trip_status(&s);
-  return s.active || !rtc_time_valid();
+  return s.active && g_gnss_plan.magic == GNSS_PLAN_MAGIC && g_gnss_plan.long_trip != s.id;
+}
+
+bool gnss_wanted(bool battery) {
+  if (!battery) return true;
+  // On battery only during a trip (decided 2026-12-17: no trip, the box
+  // sleeps). A clock with no time is set by the app's START_TRIP.
+  TripStatus s;
+  trip_status(&s);
+  return s.active;
 }
 
 void task_gnss(void *) {
@@ -489,9 +481,17 @@ void task_gnss(void *) {
     const uint32_t t0 = now_ms();
     const bool held = (int32_t)(g_gnss_hold_until - t0) > 0;
     const uint32_t next = g_gnss_plan.next_at;
-    const bool due = held || (wanted && (!next || (int32_t)(t0 - next) >= 0));
+    const bool due = held || (wanted && (!next || (int32_t)(t0 - next) >= 0 ||
+                                         gnss_first_pending()));
     pm_next(Duty::Gnss, battery && wanted ? (next ? next : t0) : 0);
     if (!due || !health_should_try(Dev::Gnss, t0) || !gnss_power_on()) {
+      if (due && gnss_first_pending()) {
+        // The module cannot be had: no long session for this trip, or the
+        // wait below would not wait.
+        TripStatus ts;
+        trip_status(&ts);
+        g_gnss_plan.long_trip = ts.id;
+      }
       if (due && battery && !held) {
         // Due, but the module cannot be had (failing, or its health is
         // backing off): try again a period from now. Left at a time
@@ -500,7 +500,8 @@ void task_gnss(void *) {
         pm_next(Duty::Gnss, g_gnss_plan.next_at);
       }
       pm_done(Duty::Gnss);
-      vTaskDelay(pdMS_TO_TICKS(5000));
+      // A trip just started: its first session should not wait 5 s.
+      for (int i = 0; i < 50 && !gnss_first_pending(); i++) vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
     // The duty is the decision; the session that follows is a hold, and
@@ -516,8 +517,15 @@ void task_gnss(void *) {
     gnss_stats(&gs);
     GnssFix prior;
     const bool hot = gnss_last_fix(&prior) && prior.at_ms && start - prior.at_ms < GNSS_HOT_MS;
-    const uint32_t limit = battery ? (hot ? GNSS_BATT_SESSION_MS : GNSS_BATT_COLD_SESSION_MS)
-                                   : (gs.fixes ? GNSS_SESSION_MS : GNSS_COLD_SESSION_MS);
+    TripStatus ts;
+    trip_status(&ts);
+    const bool first = ts.active && g_gnss_plan.long_trip != ts.id;
+    if (first) g_gnss_plan.long_trip = ts.id;
+    const uint32_t limit = first ? GNSS_FIRST_SESSION_MS
+                           : battery ? (hot ? GNSS_BATT_SESSION_MS : GNSS_BATT_COLD_SESSION_MS)
+                                     : (gs.fixes ? GNSS_SESSION_MS : GNSS_COLD_SESSION_MS);
+    if (first) printf("[gnss] the trip's first fix: up to %lu s\n", (unsigned long)(limit / 1000));
+    g_gnss_on = true;
     int fixes = 0;
     while (now_ms() - start < limit ||
            (int32_t)(g_gnss_hold_until - now_ms()) > 0) {
@@ -547,7 +555,7 @@ void task_gnss(void *) {
         }
       }
 
-      if (battery && now_ms() - start >= GNSS_NOTHING_HEARD_MS &&
+      if (battery && !first && now_ms() - start >= GNSS_NOTHING_HEARD_MS &&
           (int32_t)(g_gnss_hold_until - now_ms()) <= 0) {
         GnssSky k;
         gnss_sky(&k);
@@ -582,6 +590,7 @@ void task_gnss(void *) {
       // out of a cold start is the least accurate the module produces.
       if (fixes >= GNSS_FIXES_WANTED && (int32_t)(g_gnss_hold_until - now_ms()) <= 0) break;
     }
+    g_gnss_on = false;
     gnss_power_off();
     pm_hold(Hold::Gnss, false);
     pm_no_light_sleep(false);
@@ -790,7 +799,7 @@ void task_trip(void *) {
   for (;;) {
     beat(Job::Trip);
     // Every 100 ms until this wake's sample is in: the chip waits on it.
-    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pm_is_done(Duty::Trip) ? 1000 : 100))) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pm_is_done(Duty::Trip) && !trip_sample_waiting(nullptr) ? 1000 : 100))) {
 #if MCOLD_DOOR
       DoorState s;
       uint32_t lasted = 0;
@@ -833,12 +842,36 @@ void task_trip(void *) {
       }
       due = false;
     }
+    // A sample held for its position (decided 2026-12-17): written when a
+    // fix comes, when the session ends without one, or a minute on. The
+    // temperature and the time are the sample's own either way.
+    uint32_t taken = 0;
+    bool held = trip_sample_waiting(&taken);
+    if (held) {
+      GnssFix f;
+      const bool fix = gnss_last_fix(&f) && f.valid && f.at_ms &&
+                       (int32_t)(f.at_ms - taken) >= 0;
+      const bool session = g_gnss_on || gnss_first_pending();
+      if (fix || !session || now_ms() - taken >= TRIP_GNSS_WAIT_MS) {
+        if (!fix) {
+          printf("[trip] sample written without a new fix (%s, waited %lu s)\n",
+                 session ? "a minute passed" : "no GNSS session",
+                 (unsigned long)((now_ms() - taken) / 1000));
+        } else {
+          printf("[trip] sample written with the fix that came %lu s after it\n",
+                 (unsigned long)((f.at_ms - taken) / 1000));
+        }
+        fflush(stdout);
+        trip_sample_commit();
+        held = false;
+      }
+    }
     if (st.active) g_sample_plan = {SAMPLE_PLAN_MAGIC, st.id, next_sample};
     uint32_t wake = st.active ? next_sample : 0;
     const uint32_t check = trip_next_check();
     if (check && (!wake || (int32_t)(check - wake) < 0)) wake = check;
     pm_next(Duty::Trip, wake);
-    pm_done(Duty::Trip);
+    if (!held) pm_done(Duty::Trip);
   }
 }
 
@@ -1098,6 +1131,7 @@ const uint32_t BENCH_TRIP = 0xBE5C0001;
 void log_start(void) {
   const uint32_t t0 = now_ms();
   g_log_up = flashlog_partition(&g_log_flash) && flashlog_init(&g_log_flash);
+  flashlog_set_cap(TRIP_LOG_CAP_BYTES / LOG_SECTOR);
   if (g_log_up) {
     printf("[log] %lu sectors scanned in %lu ms\n",
            (unsigned long)(g_log_flash.size / LOG_SECTOR),
@@ -1115,9 +1149,19 @@ void print_log(void) {
   }
   LogStats s;
   flashlog_stats(&s);
-  printf("\n  sectors    %lu: %lu in use, %lu free, %lu dirty (reusable)\n",
-         (unsigned long)s.sectors, (unsigned long)s.used,
+  printf("\n  sectors    %lu (cap; partition %lu): %lu in use, %lu free, %lu dirty (reusable)\n",
+         (unsigned long)s.sectors, (unsigned long)s.partition, (unsigned long)s.used,
          (unsigned long)s.free, (unsigned long)s.dirty);
+  {
+    TripRoom r;
+    trip_room(&r);
+    printf("  new trip   needs %lu sectors (%lu days): %lu free, %lu in trips on the server%s",
+           (unsigned long)r.need, (unsigned long)TRIP_ROOM_DAYS, (unsigned long)r.free,
+           (unsigned long)r.reclaimable,
+           r.n ? "; LOG_FULL unless" : r.free < r.need ? "; those go first" : "; fine");
+    if (r.n) printf(" %d unsent trip(s) go%s", r.n, r.enough ? "" : " (not enough)");
+    printf("\n");
+  }
   printf("  space      %lu of %lu records' worth used (%.1f%%)\n",
          (unsigned long)(s.used * LOG_SLOTS),
          (unsigned long)(s.sectors * LOG_SLOTS),
@@ -1565,7 +1609,6 @@ void before_sleep(void) {
     AccelEvent ev;
     if (accel_take_event(&ev) && !buzzer_recent(BUZZER_BLANK_MS)) {
       trip_note_motion(ev);
-      gnss_note_motion();
       handle_tap(ev);    // a knock that came just before sleep (tap_test)
     }
   }
@@ -2264,7 +2307,6 @@ extern "C" void app_main(void) {
     // Latched while the chip slept (that is what woke it) or before a
     // reset: motion all the same, and the trip counts it.
     trip_note_motion(pending);
-    gnss_note_motion();
   }
   handle_tap(pending);   // a double tap that woke the box (tap_test)
   printf("type: help\n");
