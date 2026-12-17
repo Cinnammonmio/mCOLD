@@ -186,7 +186,7 @@ A value the device does not have is **absent or `null`, never 0**.
 | `START_TRIP` | ✎ | `low`, `high` (°C); `utc`; `delete_oldest` (true: trips the server lacks may go for room, after the person agreed) | `trip_id`, `trip_date`, `trip_number`; `LOG_FULL` carries `room` |
 | `STOP_TRIP` | ✎ | | `trip` |
 | `ACK_ALARM` | ✎ | | `alarms` still active |
-| `LIST_TRIPS` | | | `trips`: `[{"trip", "last_seq", "sent"}]`, oldest first; `sent`: the server has every row |
+| `LIST_TRIPS` | | | `trips`: `[{"trip", "last_seq", "sent"}]`, the newest 100, oldest first; `more`: older ones in the log too; `sent`: the server has every row |
 | `APPLY_CONFIG` | ✎ | `config`, `wifi`, `ota_base` (each optional; `mqtt` is refused: console only) | `applied`, `errors`: the settings document of `docs/app/device-settings.md`, the same one the server sends on `mcold/v1/<sn>/config`; only the keys listed there |
 | `GET_NETWORK` | ✎ | | `wifi`: `[{"ssid","dhcp"[,"ip","gateway","subnet","dns"]}]`, `ota_base`: no passwords; needs AUTH |
 | `GET_SETTINGS` | | | the SETTINGS event's content, asked for; `network` only after AUTH |

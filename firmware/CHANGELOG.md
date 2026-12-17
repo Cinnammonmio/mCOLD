@@ -38,6 +38,17 @@ To cut a release:
 
 P7, power: in progress.
 
+- **Every trip, not the oldest 64** (2026-12-17): the trip list was read
+  into 64-entry arrays, oldest first, so a log of more trips (box 002: 68)
+  hid its newest from the upload (the server saw today's #4, not #5-#7,
+  and `pending` said 0), from SEND_TRIPS, the trip lookup by trip_id, the
+  room planning and the USB drive. They take `TripList` now, every trip.
+  `LIST_TRIPS` gives the newest 100 with `more`. The USB drive shows every
+  trip (tables in PSRAM, 8,192 root entries, cluster lookup by bisection),
+  CSV names are `TRIP_<SN>_<YYMMDD><NN>.csv` from the trip's date and day
+  number (the start minute was shared by two trips), and DEVICE.TXT names
+  the running trip's file. 0.7.0-dev.78.
+
 - **The phone's position at START_TRIP; the counted percent** (2026-12-17):
   `START_TRIP` takes `lat` / `lon` (degrees, both or neither, BAD_ARGS
   outside the range or 0,0). The trip's rows carry it, `gnssstate` `app`

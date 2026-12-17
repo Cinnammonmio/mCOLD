@@ -425,15 +425,15 @@ bool skip_legacy(uint32_t trip, uint32_t last) {
 bool pick(uint32_t *trip, uint32_t *from, uint32_t *last_seq) {
   TripStatus s;
   trip_status(&s);
-  uint32_t trips[64];
-  const int n = flashlog_trips(trips, 64);
+  const TripList trips;
   uint32_t last;
-  for (int i = 0; i < n && i < 64; i++) {
-    if (trips[i] > TRIP_ID_REAL_MAX) continue;      // bench records stay home
-    if (s.active && trips[i] == s.id) continue;
-    const uint32_t a = ack_get(trips[i]);
-    if (flashlog_last_seq(trips[i], &last) && last >= a && !skip_legacy(trips[i], last)) {
-      *trip = trips[i];
+  for (int i = 0; i < trips.n; i++) {
+    const uint32_t id = trips.id[i];
+    if (id > TRIP_ID_REAL_MAX) continue;      // bench records stay home
+    if (s.active && id == s.id) continue;
+    const uint32_t a = ack_get(id);
+    if (flashlog_last_seq(id, &last) && last >= a && !skip_legacy(id, last)) {
+      *trip = id;
       *from = a;
       *last_seq = last;
       return true;
@@ -1104,15 +1104,14 @@ void uplink_status(UplinkStatus *out) {
   out->sessions = g_plan.sessions;
   out->last_session_ok = g_plan.last_ok;
   out->next_session_ms = g_plan.next_at;
-  uint32_t trips[64];
-  const int n = flashlog_trips(trips, 64);
+  const TripList trips;
   TripStatus s;
   trip_status(&s);
-  for (int i = 0; i < n && i < 64; i++) {
+  for (int i = 0; i < trips.n; i++) {
     uint32_t last;
-    if (trips[i] > TRIP_ID_REAL_MAX || !flashlog_last_seq(trips[i], &last)) continue;
-    if (s.active && trips[i] == s.id) continue;     // sent once it has ended
-    const uint32_t a = ack_get(trips[i]);
+    if (trips.id[i] > TRIP_ID_REAL_MAX || !flashlog_last_seq(trips.id[i], &last)) continue;
+    if (s.active && trips.id[i] == s.id) continue;     // sent once it has ended
+    const uint32_t a = ack_get(trips.id[i]);
     if (last + 1 > a) out->records_pending += last + 1 - a;
   }
 }

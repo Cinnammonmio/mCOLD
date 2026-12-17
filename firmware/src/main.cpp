@@ -1197,13 +1197,12 @@ void print_log(void) {
   printf("  offline    about %.0f days of samples at one per %ld s"
          " (samples only)\n",
          days, (long)config().sample_period_s);
-  uint32_t t[8];
-  const int n = flashlog_trips(t, 8);
-  printf("  trips      %d", n);
-  for (int i = 0; i < n && i < 8; i++) {
+  const TripList t;
+  printf("  trips      %d%s", t.n, t.n > 8 ? ", the newest 8:" : "");
+  for (int i = t.n > 8 ? t.n - 8 : 0, k = 0; i < t.n; i++, k++) {
     uint32_t last = 0;
-    const bool any = flashlog_last_seq(t[i], &last);
-    printf("%s%08lX (%s%lu)", i ? ", " : "  ", (unsigned long)t[i],
+    const bool any = flashlog_last_seq(t.id[i], &last);
+    printf("%s%08lX (%s%lu)", k ? ", " : "  ", (unsigned long)t.id[i],
            any ? "last seq " : "no records", any ? (unsigned long)last : 0UL);
   }
   printf("\n\n");
@@ -1378,7 +1377,7 @@ void trip_csv(uint32_t id) {
     return;
   }
   char name[48], head[200];
-  row_file_name(c.sn, f.r, id, config().tz_offset_min, name, sizeof(name));
+  row_file_name(c.sn, f.h, f.r, id, config().tz_offset_min, name, sizeof(name));
   row_csv_header(head, sizeof(head));
   printf("# %s\n%s\n", name, head);
   flashlog_read(id, 0, csv_visit, &c, nullptr);
@@ -1959,12 +1958,11 @@ void run_command(char *line) {
     // as always; bench records never leave the box.
     TripStatus ts;
     trip_status(&ts);
-    uint32_t trips[64];
-    const int n = flashlog_trips(trips, 64);
+    const TripList trips;
     int k = 0;
-    for (int i = 0; i < n && i < 64; i++) {
-      if (trips[i] > TRIP_ID_REAL_MAX || (ts.active && trips[i] == ts.id)) continue;
-      uplink_forget(trips[i]);
+    for (int i = 0; i < trips.n; i++) {
+      if (trips.id[i] > TRIP_ID_REAL_MAX || (ts.active && trips.id[i] == ts.id)) continue;
+      uplink_forget(trips.id[i]);
       k++;
     }
     uplink_kick();

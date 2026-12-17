@@ -42,6 +42,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 // The storage underneath: the real partition, or a RAM image in tests.
 // Behaves like NOR flash -- writes can only clear bits, erase sets a
@@ -112,8 +113,26 @@ uint32_t flashlog_read(uint32_t trip, uint32_t from_seq, LogVisitor v,
 // The highest committed sequence of `trip`. False if it has none.
 bool flashlog_last_seq(uint32_t trip, uint32_t *seq);
 
-// Trips present, oldest first (by their first sector). Returns count.
+// Trips present, oldest first (by their first sector): the first `max`
+// into `out`. Returns how many there are, which can be more than `max`:
+// a caller that wants every trip takes TripList.
 int flashlog_trips(uint32_t *out, int max);
+
+// Every trip present, oldest first, in an array of its own for the caller
+// to free(). Returns the count; 0 with *out nullptr for none (or no memory).
+int flashlog_trips_all(uint32_t **out);
+
+// Every trip present, oldest first, for as long as it is in scope. A box
+// holds more than any fixed array: 68 trips on box 002 (2026-12-17), and
+// the newest beyond a 64 went unsent and off the USB drive.
+struct TripList {
+  uint32_t *id = nullptr;
+  int n = 0;
+  TripList() { n = flashlog_trips_all(&id); }
+  ~TripList() { free(id); }
+  TripList(const TripList &) = delete;
+  TripList &operator=(const TripList &) = delete;
+};
 
 // Erases every sector of `trip`. Deciding WHEN that is allowed -- the
 // server has acknowledged it, or it is the oldest completed trip and

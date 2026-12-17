@@ -100,12 +100,14 @@ void row_csv_header(char *out, size_t n);
 void row_csv(const LogRow &r, uint32_t seq, const char *sn, const RowHeader &h, int tz_min,
              char *out, size_t n);
 
-// The trip's file name: TRIP_<SN>_<YYMMDDhhmm>.csv, the whole SN as on
-// the label and the local start time (decided 2026-10-05): long, but
-// found by the SN on the box and dependent on no numbering rule. A trip
-// started without a known time is TRIP_<SN>_<id>.
-void row_file_name(const char *sn, const LogRow &start, uint32_t trip, int tz_min, char *out,
-                   size_t n);
+// The trip's file name: TRIP_<SN>_<YYMMDD><NN>.csv, the whole SN as on
+// the label, the trip's date and its number that day, two digits at least
+// (decided 2026-12-17; was the start time to the minute, which two trips
+// in one minute shared): TRIP_mCDV1-L0169-1069-002_26121708.csv. A trip
+// from before trip_id (no number) is TRIP_<SN>_<YYMMDD>_<id> by its first
+// row's local date, or TRIP_<SN>_<id> without a known time.
+void row_file_name(const char *sn, const RowHeader &h, const LogRow &start, uint32_t trip,
+                   int tz_min, char *out, size_t n);
 
 // The factory SN pattern, which does not change (2026-10-05):
 //   PPPVv-LllYY-MMYY-NNN    e.g. mCDV1-L0169-1069-001

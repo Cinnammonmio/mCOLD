@@ -388,10 +388,10 @@ bool flashlog_last_seq(uint32_t trip, uint32_t *seq) {
   return last_seq_locked(trip, seq);
 }
 
-int flashlog_trips(uint32_t *out, int max) {
-  if (!g_lock) return 0;
-  Lock l;
-  if (!g_flash) return 0;
+namespace {
+// The trips present, oldest first; the first `max` into `out`. Returns
+// how many there are. The caller holds the lock.
+int trips_locked(uint32_t *out, int max) {
   // (trip, oldest sector seq) pairs, built by a linear merge per sector.
   struct T { uint32_t trip, first; };
   T *t = (T *)malloc(g_count * sizeof(T));
@@ -416,6 +416,31 @@ int flashlog_trips(uint32_t *out, int max) {
   const int k = n < max ? n : max;
   for (int i = 0; i < k; i++) out[i] = t[i].trip;
   free(t);
+  return n;
+}
+}  // namespace
+
+int flashlog_trips(uint32_t *out, int max) {
+  if (!g_lock) return 0;
+  Lock l;
+  if (!g_flash) return 0;
+  return trips_locked(out, max);
+}
+
+int flashlog_trips_all(uint32_t **out) {
+  *out = nullptr;
+  if (!g_lock) return 0;
+  Lock l;
+  if (!g_flash || !g_count) return 0;
+  // Never more trips than sectors.
+  uint32_t *t = (uint32_t *)malloc(g_count * sizeof(uint32_t));
+  if (!t) return 0;
+  const int n = trips_locked(t, (int)g_count);
+  if (n <= 0) {
+    free(t);
+    return 0;
+  }
+  *out = t;
   return n;
 }
 

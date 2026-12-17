@@ -309,15 +309,18 @@ void row_csv(const LogRow &r, uint32_t seq, const char *sn, const RowHeader &h, 
            row_link_name(r.internet), det);
 }
 
-void row_file_name(const char *sn, const LogRow &start, uint32_t trip, int tz_min, char *out,
-                   size_t n) {
+void row_file_name(const char *sn, const RowHeader &h, const LogRow &start, uint32_t trip,
+                   int tz_min, char *out, size_t n) {
   const char *id = sn ? sn : "";
-  if (start.time_q && start.utc) {
+  if (h.has_id && h.date) {
+    snprintf(out, n, "TRIP_%s_%06lu%02u.csv", id, (unsigned long)(h.date % 1000000),
+             (unsigned)h.number);
+  } else if (start.time_q && start.utc) {
     const time_t local = (time_t)start.utc + tz_min * 60;
     struct tm tm;
     gmtime_r(&local, &tm);
-    snprintf(out, n, "TRIP_%s_%02d%02d%02d%02d%02d.csv", id, tm.tm_year % 100, tm.tm_mon + 1,
-             tm.tm_mday, tm.tm_hour, tm.tm_min);
+    snprintf(out, n, "TRIP_%s_%02d%02d%02d_%lu.csv", id, tm.tm_year % 100, tm.tm_mon + 1,
+             tm.tm_mday, (unsigned long)trip);
   } else {
     snprintf(out, n, "TRIP_%s_%lu.csv", id, (unsigned long)trip);
   }

@@ -1,9 +1,9 @@
 ---
 name: Trip-Data-Flow
 lang: th
-version: 1.3
-date: 2026-12-16
-firmware: 0.7.0-dev.76
+version: 1.4
+date: 2026-12-17
+firmware: 0.7.0-dev.78
 ---
 
 # mCOLD — ข้อมูล trip ไปไหนบ้าง
@@ -92,8 +92,8 @@ trip ที่ server ได้ครบถูกลบเองจากเก�
 
 1. แอปเรียก `STOP_TRIP` (ปุ่ม "จบ trip และส่งข้อมูล")
 2. แอปรับทั้ง trip ด้วย `SEND_TRIPS` (กล่องส่งมาเองพร้อมความคืบหน้า ~600 แถว/วินาที) หรืออ่านเองด้วย `READ_LOG_CHUNK` (ทีละ 16 แถว แบบ binary 32 byte/แถว) รายละเอียดใน [`../app/ble-protocol.md`](../app/ble-protocol.md) ข้อ 7
-3. แอปแปลงเป็น CSV column เดียวกับที่ server ได้ ชื่อไฟล์ `TRIP_<SN>_<YYMMDDhhmm>.csv`
-   เช่น `TRIP_mCDV1-L0169-1069-001_2610050330.csv` (SN เต็มตามฉลาก + เวลาเริ่ม trip)
+3. แอปแปลงเป็น CSV column เดียวกับที่ server ได้ ชื่อไฟล์ `TRIP_<SN>_<YYMMDD><NN>.csv`
+   เช่น `TRIP_mCDV1-L0169-1069-001_26121708.csv` (SN เต็มตามฉลาก + `trip_date` 6 หลัก + `trip_number` อย่างน้อย 2 หลัก; ตั้งแต่ 0.7.0-dev.78)
 4. แอปส่งไฟล์ขึ้น server
 5. server ตอบว่าเก็บแล้ว → แอปเรียก `MARK_DELIVERED {"trip_id":"<uuid>"}` (ต้อง authorize แล้ว)
    กล่องจะไม่ส่ง trip นี้ทาง Wi-Fi อีก

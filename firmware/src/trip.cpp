@@ -314,24 +314,27 @@ uint32_t room_free(void) {
 
 bool acked(uint32_t trip) { return g_ret.fully_acked && g_ret.fully_acked(trip); }
 
-// The trip ids present, oldest first, but the running one.
-int finished_trips(uint32_t *out, int max) {
-  uint32_t t[64];
-  const int n = flashlog_trips(t, 64);
-  int k = 0;
-  for (int i = 0; i < n && k < max; i++) {
-    if (g_active && t[i] == g_id) continue;
-    out[k++] = t[i];
+// The trip ids present, oldest first, but the running one: every one.
+struct Finished {
+  TripList all;
+  uint32_t *id;
+  int n = 0;
+  Finished() {
+    id = all.id;    // filtered in place
+    for (int i = 0; i < all.n; i++) {
+      if (g_active && all.id[i] == g_id) continue;
+      id[n++] = all.id[i];
+    }
   }
-  return k;
-}
+};
 
 void plan_room(TripRoom *o) {
   *o = {};
   o->need = room_need();
   o->free = room_free();
-  uint32_t t[64];
-  const int n = finished_trips(t, 64);
+  const Finished f;
+  const uint32_t *t = f.id;
+  const int n = f.n;
   for (int i = 0; i < n; i++) {
     if (acked(t[i])) o->reclaimable += flashlog_trip_sectors(t[i]);
   }
@@ -524,10 +527,9 @@ void reset_inputs(void) {
 // restarted at 1 would write into a trip that already exists.
 uint32_t next_id(void) {
   uint32_t id = nvs_u32("next_id", 1);
-  uint32_t trips[64];
-  const int n = flashlog_trips(trips, 64);
-  for (int i = 0; i < n && i < 64; i++) {
-    if (trips[i] <= TRIP_ID_REAL_MAX && trips[i] >= id) id = trips[i] + 1;
+  const TripList trips;
+  for (int i = 0; i < trips.n; i++) {
+    if (trips.id[i] <= TRIP_ID_REAL_MAX && trips.id[i] >= id) id = trips.id[i] + 1;
   }
   return id ? id : 1;
 }
@@ -651,9 +653,15 @@ TripErr trip_start(const TripParams &p, uint32_t *id_out) {
   int nlost = 0;
   if (room.free < room.need) {
     if (room.n && !p.delete_oldest) return TripErr::LogFull;
-    uint32_t t[64];
-    const int n = finished_trips(t, 64);
-    bool was_acked[64];
+    const Finished f;
+    const uint32_t *t = f.id;
+    const int n = f.n;
+    bool *was_acked = (bool *)calloc(n ? n : 1, sizeof(bool));
+    if (!was_acked) return TripErr::Flash;
+    struct Free {
+      bool *p;
+      ~Free() { free(p); }
+    } fr = {was_acked};
     for (int i = 0; i < n; i++) was_acked[i] = acked(t[i]);
     for (int i = 0; i < n && room_free() < room.need; i++) {
       if (!was_acked[i]) continue;
@@ -942,12 +950,11 @@ bool trip_info(uint32_t id, RowHeader *out) {
 uint32_t trip_find(const char *uuid) {
   uint8_t want[16];
   if (!uuid_parse(uuid, want)) return 0;
-  uint32_t trips[64];
-  const int n = flashlog_trips(trips, 64);
-  for (int i = 0; i < n && i < 64; i++) {
-    if (trips[i] > TRIP_ID_REAL_MAX) continue;
+  const TripList trips;
+  for (int i = trips.n - 1; i >= 0; i--) {    // newest first: the likely one
+    if (trips.id[i] > TRIP_ID_REAL_MAX) continue;
     RowHeader h;
-    if (trip_info(trips[i], &h) && !memcmp(h.uuid, want, 16)) return trips[i];
+    if (trip_info(trips.id[i], &h) && !memcmp(h.uuid, want, 16)) return trips.id[i];
   }
   return 0;
 }

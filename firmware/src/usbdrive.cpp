@@ -4,6 +4,7 @@
 #include <esp_app_desc.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <soc/rtc_cntl_reg.h>
 #include <stdio.h>
@@ -42,7 +43,11 @@ const uint32_t SPC = 8;                 // sectors per cluster
 const uint32_t CLUSTER = SECTOR * SPC;
 const uint32_t TOTAL = 131072;          // sectors: 64 MiB
 const uint32_t FATSZ = 64;              // sectors per FAT: 16384 entries
-const uint32_t ROOT_ENTRIES = 512;
+// Room for every trip the log can hold: a trip is a sector at least (2,496
+// in the partition, 1,536 under the cap), a file four entries with its
+// long name. Hosts take any multiple of 16; the directory is made up on
+// request like the rest.
+const uint32_t ROOT_ENTRIES = 8192;
 const uint32_t FAT1 = 1;
 const uint32_t FAT2 = FAT1 + FATSZ;
 const uint32_t ROOT = FAT2 + FATSZ;
@@ -84,15 +89,35 @@ struct VFile {
   int csv;                // a trip: index into g_csv; -1 for text
 };
 
-const int MAX_FILES = 64;
-VFile g_files[MAX_FILES];
+// Sized at each snapshot for the trips in the log, in PSRAM: every trip
+// is a file (was 64, and the newest went missing, 2026-12-17).
+int g_max_files = 0;
+VFile *g_files = nullptr;
 int g_nfiles = 0;
-Csv g_csv[MAX_FILES];
+Csv *g_csv = nullptr;
 int g_ncsv = 0;
 int g_tz = 0;                  // the time zone the files are written in, fixed at the snapshot
 uint16_t g_fat_date = 0, g_fat_time = 0;
 uint32_t g_volume_id = 0;
 uint8_t *g_root = nullptr;     // the root directory, built at the snapshot
+
+// Held by a snapshot while it rebuilds the tables, and by a read while it
+// reads them: the tables are freed and made again (a read meeting a
+// snapshot gets zeros; the drive says "not ready" then anyway).
+SemaphoreHandle_t g_tables = nullptr;
+
+// The file holding cluster `cl`, or -1: the files lie in cluster order.
+int file_at(uint32_t cl) {
+  int lo = 0, hi = g_nfiles - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    const VFile &f = g_files[mid];
+    if (cl < f.first) hi = mid - 1;
+    else if (cl >= (uint32_t)f.first + f.clusters) lo = mid + 1;
+    else return mid;
+  }
+  return -1;
+}
 
 // DEVICE.TXT: what the box is, and what is on the drive.
 char g_device_txt[1024];
@@ -115,7 +140,7 @@ void fat_stamp(uint32_t utc, uint16_t *date, uint16_t *time) {
 
 bool add_file(const char *short83, const char *lfn, uint32_t size, const uint8_t *data, int csv,
               uint32_t utc) {
-  if (g_nfiles >= MAX_FILES) return false;
+  if (g_nfiles >= g_max_files) return false;
   const uint16_t first =
       g_nfiles ? (uint16_t)(g_files[g_nfiles - 1].first + g_files[g_nfiles - 1].clusters) : 2;
   uint32_t clusters = (size + CLUSTER - 1) / CLUSTER;
@@ -193,26 +218,39 @@ bool first_visit(const LogRecord &r, void *ctx) {
 
 void free_csv(void) {
   for (int i = 0; i < g_ncsv; i++) free(g_csv[i].ck);
-  memset(g_csv, 0, sizeof(g_csv));
+  free(g_csv);
+  free(g_files);
+  g_csv = nullptr;
+  g_files = nullptr;
   g_ncsv = 0;
+  g_nfiles = 0;
+  g_max_files = 0;
+}
+
+// Two trips never share a name (the day's number is unique), but a clock
+// put back could: the second gets its id on the end.
+bool name_taken(const char *lfn) {
+  for (int i = 0; i < g_nfiles; i++) {
+    if (!strcmp(g_files[i].lfn, lfn)) return true;
+  }
+  return false;
 }
 
 // Adds every trip in the row format as a file, oldest first, until the
 // directory or the drive is full. Returns how many.
-int add_trips(void) {
-  uint32_t trips[MAX_FILES];
-  const int n = flashlog_trips(trips, MAX_FILES - 1);
+int add_trips(const TripList &trips) {
   int added = 0;
   char head[256];
   row_csv_header(head, sizeof(head));
-  for (int i = 0; i < n; i++) {
-    if (trips[i] > TRIP_ID_REAL_MAX) continue;
+  for (int i = 0; i < trips.n; i++) {
+    const uint32_t id = trips.id[i];
+    if (id > TRIP_ID_REAL_MAX) continue;            // bench records
     First first = {};
-    flashlog_read(trips[i], 0, first_visit, &first, nullptr);
-    if (!first.row || !first.h.has_id) continue;   // from before trip_id: no file
+    flashlog_read(id, 0, first_visit, &first, nullptr);
+    if (!first.row) continue;                       // before 0.7.0-dev.3: no row format
     Csv &c = g_csv[g_ncsv];
     memset(&c, 0, sizeof(c));
-    c.trip = trips[i];
+    c.trip = id;
     c.h = first.h;
     if (!flashlog_last_seq(c.trip, &c.last)) continue;
     // The header line is the first point; the rows follow.
@@ -223,7 +261,11 @@ int add_trips(void) {
     Walk w = {&c, (uint32_t)strlen(head) + 2, 0, {}, false};
     flashlog_read(c.trip, 0, size_visit, &w, nullptr);
     char name[64], short83[13];
-    row_file_name(g_sn, w.start, c.trip, g_tz, name, sizeof(name));
+    row_file_name(g_sn, c.h, w.start, c.trip, g_tz, name, sizeof(name));
+    if (name_taken(name)) {
+      char *dot = strrchr(name, '.');
+      if (dot) snprintf(dot, sizeof(name) - (dot - name), "_%lu.csv", (unsigned long)c.trip);
+    }
     snprintf(short83, sizeof(short83), "T%07lu.CSV", (unsigned long)(c.trip % 10000000));
     if (!add_file(short83, name, w.off, nullptr, g_ncsv, w.have_start ? w.start.utc : 0)) {
       free(c.ck);
@@ -404,8 +446,17 @@ void build_root(void) {
 
 // ---- the snapshot ------------------------------------------------------------------------
 
+void snapshot_locked(void);
+
 void snapshot(void) {
   g_ready = false;
+  if (!g_tables) g_tables = xSemaphoreCreateMutex();
+  xSemaphoreTake(g_tables, portMAX_DELAY);
+  snapshot_locked();
+  xSemaphoreGive(g_tables);
+}
+
+void snapshot_locked(void) {
   g_tz = config().tz_offset_min;
   TimeStamp ts;
   time_now(&ts);
@@ -422,13 +473,28 @@ void snapshot(void) {
   }
   free_csv();
   g_gen = Gen();
-  g_nfiles = 0;
+  const TripList all;
+  int in_log = 0;
+  for (int i = 0; i < all.n; i++) in_log += all.id[i] <= TRIP_ID_REAL_MAX;
+  g_max_files = all.n + 1;
+  g_files = (VFile *)psram(g_max_files * sizeof(VFile));
+  g_csv = (Csv *)psram((all.n ? all.n : 1) * sizeof(Csv));
+  if (!g_files || !g_csv) {
+    free(g_files);
+    free(g_csv);
+    g_csv = nullptr;
+    g_max_files = 1;    // DEVICE.TXT alone
+    g_files = (VFile *)psram(sizeof(VFile));
+    if (!g_files) {
+      g_max_files = 0;
+      printf("[usb] no memory for the drive's tables\n");
+      return;
+    }
+  }
   // DEVICE.TXT first (its text needs the trip count, so it is filled after
   // the trips are walked; its size is fixed by then).
   add_file("DEVICE.TXT", nullptr, 0, (const uint8_t *)g_device_txt, -1, 0);
-  const int trips = add_trips();
-  uint32_t all[64];
-  const int in_log = flashlog_trips(all, 64);
+  const int trips = g_csv ? add_trips(all) : 0;
   UplinkStatus us;
   uplink_status(&us);
   TripStatus st;
@@ -437,7 +503,9 @@ void snapshot(void) {
   // which file stops at the snapshot.
   char running[160] = "no trip";
   if (st.active) {
-    snprintf(running, sizeof(running), "trip %s (not in the log yet)", st.trip_id);
+    // Found below unless the drive or the PC's directory ran out of room.
+    snprintf(running, sizeof(running), "trip %08lu #%u, not on the drive (no room left on it)",
+             (unsigned long)st.trip_date, (unsigned)st.trip_number);
     for (int i = 0; i < g_nfiles; i++) {
       const VFile &f = g_files[i];
       if (f.csv < 0 || g_csv[f.csv].trip != st.id) continue;
@@ -465,7 +533,7 @@ void snapshot(void) {
            "Trips recorded before firmware 0.7.0-dev.3 are not shown.\r\n",
            g_sn, esp_app_get_description()->version, g_label,
            temp_sensor_name(temp_sensor()), when, trips, in_log,
-           in_log > trips ? " (older format not shown)" : "",
+           in_log > trips ? " (the rest from before 0.7.0-dev.3, or no room)" : "",
            running,
            (unsigned long)us.records_pending);
   g_files[0].size = strlen(g_device_txt);
@@ -509,12 +577,10 @@ void fat_sector(uint32_t idx, uint8_t *b) {
     if (e == 0) v = 0xFFF8;
     else if (e == 1) v = 0xFFFF;
     else {
-      for (int i = 0; i < g_nfiles; i++) {
+      const int i = file_at(e);
+      if (i >= 0) {
         const VFile &f = g_files[i];
-        if (e >= f.first && e < (uint32_t)f.first + f.clusters) {
-          v = e + 1 < (uint32_t)f.first + f.clusters ? (uint16_t)(e + 1) : 0xFFFF;
-          break;
-        }
+        v = e + 1 < (uint32_t)f.first + f.clusters ? (uint16_t)(e + 1) : 0xFFFF;
       }
     }
     put16(b + k * 2, v);
@@ -524,16 +590,14 @@ void fat_sector(uint32_t idx, uint8_t *b) {
 void data_sector(uint32_t lba, uint8_t *b) {
   const uint32_t rel = lba - DATA;
   const uint32_t cl = rel / SPC + 2;
-  for (int i = 0; i < g_nfiles; i++) {
-    const VFile &f = g_files[i];
-    if (cl < f.first || cl >= (uint32_t)f.first + f.clusters) continue;
-    const uint32_t off = (cl - f.first) * CLUSTER + (rel % SPC) * SECTOR;
-    if (off >= f.size) return;
-    const uint32_t n = f.size - off < SECTOR ? f.size - off : SECTOR;
-    if (f.csv >= 0) csv_read(f.csv, off, b, n);
-    else memcpy(b, f.data + off, n);
-    return;
-  }
+  const int i = file_at(cl);
+  if (i < 0) return;
+  const VFile &f = g_files[i];
+  const uint32_t off = (cl - f.first) * CLUSTER + (rel % SPC) * SECTOR;
+  if (off >= f.size) return;
+  const uint32_t n = f.size - off < SECTOR ? f.size - off : SECTOR;
+  if (f.csv >= 0) csv_read(f.csv, off, b, n);
+  else memcpy(b, f.data + off, n);
 }
 
 void sector(uint32_t lba, uint8_t *b) {
@@ -587,6 +651,10 @@ bool tud_msc_is_writable_cb(uint8_t) { return false; }
 int32_t tud_msc_read10_cb(uint8_t, uint32_t lba, uint32_t offset, void *buffer,
                           uint32_t bufsize) {
   uint8_t *out = (uint8_t *)buffer;
+  if (!g_tables || xSemaphoreTake(g_tables, 0) != pdTRUE) {
+    memset(out, 0, bufsize);    // a snapshot is being taken
+    return (int32_t)bufsize;
+  }
   uint8_t s[SECTOR];
   uint32_t done = 0;
   lba += offset / SECTOR;
@@ -599,6 +667,7 @@ int32_t tud_msc_read10_cb(uint8_t, uint32_t lba, uint32_t offset, void *buffer,
     within = 0;
     lba++;
   }
+  xSemaphoreGive(g_tables);
   return (int32_t)done;
 }
 

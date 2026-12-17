@@ -541,23 +541,39 @@ cJSON *c_ack(uint32_t id, const cJSON *, RpcSession *) {
   return o;
 }
 
+// The newest LIST_TRIPS_MAX trips, oldest first; `more`: older ones are
+// in the log too (a whole log would be a long read over BLE).
+const int LIST_TRIPS_MAX = 100;
+
 cJSON *c_list_trips(uint32_t id, const cJSON *, RpcSession *) {
-  uint32_t t[64];
-  const int n = flashlog_trips(t, 64);
+  const TripList t;
+  // The newest that the app can name, counted back from the end.
+  int from = t.n, k = 0;
+  while (from > 0 && k < LIST_TRIPS_MAX) {
+    RowHeader h;
+    from--;
+    if (t.id[from] <= TRIP_ID_REAL_MAX && trip_info(t.id[from], &h)) k++;
+  }
+  bool more = false;
+  for (int i = 0; i < from && !more; i++) {
+    RowHeader h;
+    more = t.id[i] <= TRIP_ID_REAL_MAX && trip_info(t.id[i], &h);
+  }
   cJSON *o = ok(id);
   cJSON *a = cJSON_AddArrayToObject(o, "trips");
-  for (int i = 0; i < n && i < 64; i++) {
-    if (t[i] > TRIP_ID_REAL_MAX) continue;   // bench records are not trips
+  for (int i = from; i < t.n; i++) {
+    if (t.id[i] > TRIP_ID_REAL_MAX) continue;   // bench records are not trips
     RowHeader h;
-    if (!trip_info(t[i], &h)) continue;      // from before trip_id: the app cannot name it
+    if (!trip_info(t.id[i], &h)) continue;      // from before trip_id: the app cannot name it
     cJSON *e = cJSON_CreateObject();
     add_trip_ident(e, h);
     uint32_t last;
-    num_or_null(e, "last_seq", flashlog_last_seq(t[i], &last), last);
+    num_or_null(e, "last_seq", flashlog_last_seq(t.id[i], &last), last);
     // Delivered: the server has every row (ACKs, or the app said so).
-    cJSON_AddBoolToObject(e, "sent", uplink_fully_acked(t[i]));
+    cJSON_AddBoolToObject(e, "sent", uplink_fully_acked(t.id[i]));
     cJSON_AddItemToArray(a, e);
   }
+  cJSON_AddBoolToObject(o, "more", more);
   return o;
 }
 
@@ -1118,23 +1134,22 @@ void rpc_init(const char *sn) {
 }
 
 int rpc_unsent_trips(BleSendTrip *out, int max, uint32_t *rows, bool *more) {
-  uint32_t t[64];
-  const int n = flashlog_trips(t, 64);
+  const TripList t;
   TripStatus ts;
   trip_status(&ts);
   int k = 0;
   if (more) *more = false;
-  for (int i = 0; i < n && i < 64; i++) {
-    if (t[i] > TRIP_ID_REAL_MAX) continue;              // bench records
-    if (ts.active && ts.id == t[i]) continue;           // still running
-    if (uplink_fully_acked(t[i])) continue;             // the server has it
+  for (int i = 0; i < t.n; i++) {
+    if (t.id[i] > TRIP_ID_REAL_MAX) continue;              // bench records
+    if (ts.active && ts.id == t.id[i]) continue;           // still running
+    if (uplink_fully_acked(t.id[i])) continue;             // the server has it
     RowHeader h;
-    if (!trip_info(t[i], &h) || !h.has_id) continue;    // the app cannot name it
+    if (!trip_info(t.id[i], &h) || !h.has_id) continue;    // the app cannot name it
     if (k == max) {
       if (more) *more = true;
       break;
     }
-    if (!plan_trip(t[i], h, 0, &out[k])) continue;
+    if (!plan_trip(t.id[i], h, 0, &out[k])) continue;
     if (rows) *rows += out[k].last + 1;
     k++;
   }
