@@ -1,9 +1,9 @@
 ---
 name: Service-Manual
 lang: en
-version: 0.4
+version: 0.5
 status: draft
-date: 2026-10-05
+date: 2026-10-14
 firmware: 0.7.0-dev.8
 hardware: foam V1.0.1
 ---
@@ -73,7 +73,7 @@ even on USB — set it back to 0 first.
 | `led I R G B` · `ledtest [S] [N]` · `beep MS` | Lights and buzzer by hand |
 | `config` · `config set K V` · `config reset` | Settings (section 5) |
 | `trip` · `trip start [L H [HYST DWELL]]` · `trip stop` · `trip ack` · `trip dump [N]` | Trips from the bench |
-| `trip csv [ID]` | A trip as its CSV file (`TRIP_<SN>_<YYMMDDhhmm>.csv`) |
+| `trip csv [ID]` | A trip as its CSV file (`TRIP_<SN>_<YYMMDD><NN>.csv`: the trip's date and its number that day; ID in hex, `0x41`) |
 | `log` · `logtest` | Trip log status; power-cut self-test (14 cases) |
 | `screen` · `screen N` · `screen rot 1\|3` | Redraw, design pages, orientation |
 | `screen cal` | Six frames 3 px apart: count those visible per side, inset = (6 − count) × 3 |
@@ -109,7 +109,7 @@ Bench-only (power measurement and tests):
 | `config set tap_test 1` | Test only, never in the product: a double tap is a command, by how the box lies -- normal: start/stop a trip (1/2 beeps), left side: redraw the screen (3), right side: GNSS for 10 min (4); one long beep: not a command. Motion is not counted while on |
 | `config set rx_show 1` | Test only, never in the product: the screen shows what a phone sent (NFC tap, BLE connect, each command and its answer; secrets masked) for a minute after the last |
 | `tap ths N` | With tap_test: the double-tap threshold, 1..31 x 62.5 mg (9 = 562 mg), until the next boot |
-| (USB drive) | `DEVICE.TXT` + one `TRIP_<SN>_<YYMMDDhhmm>.csv` per trip, read-only, a snapshot from when the cable went in |
+| (USB drive) | `DEVICE.TXT` + one `TRIP_<SN>_<YYMMDD><NN>.csv` per trip, every trip in the log (since 0.7.0-dev.78; trips from before trip_id: `TRIP_<SN>_<YYMMDD>_<id>.csv`), read-only, a snapshot from when the cable went in |
 | `hang` | Hang the console task: the supervisor restarts the box after 5 min |
 
 ## 5. Settings
@@ -130,15 +130,21 @@ range and whether it is the default.
 | `led_status_s` | 60–3600 | 900 | On battery, the alive blink this often |
 | `batt_trip_mv` | 3000–4100 | 3550 | Below it, on battery, no new trip (`BATTERY_LOW`) |
 | `batt_off_mv` | 3000–3700 | 3400 | Below it, on battery, the box switches itself off |
-| `batt_mah` | 300–6000 | 1500 | Rated cell capacity, until one is learned |
+| `batt_mah` | 300–6000 | 1200 | Rated cell capacity, until one is learned |
 | `sleep_ua` | 0–5000 | 250 | Current asleep, for counting charge through a sleep |
 | `soc_source` | 0–1 | 0 | Percent shown: 0 voltage (OCV table), 1 counted |
 | `tz_offset_min` | −720–840 | 420 | Display time zone (records are UTC) |
 | `epd_inset_t/b/l/r` | 0–20 / 0–30 | 0 | Panel pixels the case hides on each side (`screen cal`) |
 | `buzzer_enabled` | 0–1 | 1 | Alarm sound |
+| `buzzer_volume` | 1–100 | 100 | Alarm sound loudness, % of full drive; settable from the app and the server |
+| `alarm_dwell_s` | 0–3600 | 300 | Seconds outside the limits before an alarm is raised; settable from the app and the server, locked during a trip |
+| `alarm_hyst_c10` | 0–100 | 5 | An alarm clears this far inside the limit, 0.1 °C; settable from the app and the server, locked during a trip |
+| `chg_in_ma` | 100–3200 | 400 | Charger input limit (IINDPM), mA: the most the box draws from USB. 400 mA × 6 boxes × 5 V = 12 W, for the dock's 15 W adapter. The box cannot tell the dock from another USB source, so every source gets it; raise it for a single box on a bench |
+| `chg_ma` | 60–3000 | 300 | Charge current into the cell (ICHG), mA, 60 mA steps. Set again whenever the charger has put its own back (every plug-in) |
+| `uplink_en` | 0–1 | 1 | Bench: 0 keeps the box off the broker (a retained `online` "0" is sent first) |
 | `sleep_en` | 0–1 | 1 | Deep sleep on battery |
 | `idle_wake_s` | 300–86400 | 3600 | Longest sleep with nothing due |
-| `gnss_period_s` | 300–86400 | 1800 | On battery in a trip: one GNSS session this often |
+| `gnss_period_s` | 300–86400 | 300 | One GNSS session this often, timed to end just before a sample during a trip (on battery: only in a trip) |
 | `upload_period_s` | 60–86400 | 300 | On battery: one upload session this often |
 | `sleep_usb` | 0–1 | 0 | Bench: behave as on battery with USB in |
 | `sleep_meas` | 0–1 | 0 | Bench: measure each sleep's current (+0.33 mA) |

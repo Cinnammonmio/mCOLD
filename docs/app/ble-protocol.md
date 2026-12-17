@@ -1,10 +1,10 @@
 ---
 name: BLE-Protocol
 lang: th
-version: 0.9
+version: 0.10
 status: draft
-date: 2026-12-16
-firmware: 0.7.0-dev.77
+date: 2026-12-17
+firmware: 0.7.0-dev.78
 ---
 
 # mCOLD BLE Protocol (สำหรับทีมแอป)
@@ -12,6 +12,12 @@ firmware: 0.7.0-dev.77
 **สถานะ: เสนอ (protocol 1) ปรับปรุง 7 ต.ค. 2026** เขียนโดยฝั่ง firmware ให้ทีมแอปรับหรือขอแก้ ยังไม่ถือว่าสุดท้ายจนกว่าทีมแอปจะรับ โดยเฉพาะ UUID ที่จะตรึงเมื่อแอปทำตามแล้ว
 
 เอกสารนี้สำหรับทีมแอป ส่วนที่กล่องคุยกับ server ผ่าน MQTT อยู่ใน [`../server/`](../server/README.md) JSON คำขอและคำตอบชุดเดียวกันใช้ได้กับทุกช่องทาง ตอนนี้ใช้ทาง BLE และ USB serial (คำสั่ง `rpc` ใน console สำหรับทดสอบ) ภายหลังจะเพิ่มช่องทางอื่นโดยไม่ต้องเปลี่ยนรูปแบบ
+
+## ใหม่ใน 0.10 (17 ธ.ค. 2026, firmware 0.7.0-dev.78)
+
+- **แก้บั๊ก: trip ใหม่ไม่ปรากฏเมื่อกล่องมีมากกว่า 64 trip** ก่อน dev.78 ส่วนต่าง ๆ ของ firmware ดูแค่ 64 trip **เก่าสุด** ใน log กล่องที่มี 68 trip (เครื่อง 002) จึงไม่ส่ง trip ใหม่สุดขึ้น server และ `SEND_TRIPS` กับ `LIST_TRIPS` ก็มองไม่เห็นด้วย ตั้งแต่ dev.78 ดูทุก trip
+- **`LIST_TRIPS`** ส่ง trip ที่ใหม่สุด 100 trip (ยังเรียงเก่าก่อน) พร้อม `"more": true` ถ้ายังมี trip เก่ากว่านั้นใน log
+- **ชื่อไฟล์ CSV** เปลี่ยนเป็น `TRIP_<SN>_<YYMMDD><NN>.csv` คือวันที่ของ trip (`trip_date`) ตามด้วยเลข trip ของวัน (`trip_number`) อย่างน้อย 2 หลัก เช่น `TRIP_mCDV1-L0169-1069-002_26121708.csv` = trip ที่ 8 ของวันที่ 17 ธ.ค. 2026 (เดิมใช้เวลาเริ่มถึงนาที ซึ่งซ้ำกันได้ถ้าเริ่ม 2 trip ในนาทีเดียว) แอปที่สร้าง CSV เองควรใช้ชื่อแบบเดียวกัน
 
 ## ใหม่ใน 0.9 (17 ธ.ค. 2026, firmware 0.7.0-dev.77)
 
@@ -234,7 +240,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 | `START_TRIP` | ✎ | `low`, `high` (°C); **`utc`** (Unix วินาที เวลาของแอปตอนส่ง แนะนำให้ส่งทุกครั้ง); **`lat`, `lon`** (องศา พิกัดมือถือ ส่งคู่กัน ดู "ใหม่ใน 0.9"); `delete_oldest` (true: ลบ trip ที่ server ยังไม่ได้เพื่อให้มีที่ ใช้หลังผู้ใช้ยืนยันเท่านั้น) | `trip_id`, `trip_date`, `trip_number`; ถ้าส่ง `utc` มาจะมี `clock` ด้วย (ดูด้านล่าง) · `LOG_FULL` มี `room` |
 | `STOP_TRIP` | ✎ | | `trip_id`, `trip_date`, `trip_number` |
 | `ACK_ALARM` | ✎ | | `alarms` ที่ยังค้าง |
-| `LIST_TRIPS` | | | `trips`: `[{"trip_id","trip_date","trip_number","last_seq","sent"}]` เรียงเก่าก่อน; `sent` คือ server ได้ทุกแถวแล้ว; trip ที่ไม่มี `trip_id` ไม่อยู่ในรายการ |
+| `LIST_TRIPS` | | | `trips`: `[{"trip_id","trip_date","trip_number","last_seq","sent"}]` ที่ใหม่สุด 100 trip เรียงเก่าก่อน; `more`: ยังมี trip เก่ากว่านั้น; `sent` คือ server ได้ทุกแถวแล้ว; trip ที่ไม่มี `trip_id` ไม่อยู่ในรายการ |
 | `APPLY_CONFIG` | ✎ | `config`, `wifi` (`add`: แต่ละรายการมี `slot` ได้, `del`: เลขช่องหรือชื่อ), `ota_base` (ใส่ตัวไหนก็ได้; `mqtt` ปฏิเสธ: ตั้งทาง console เท่านั้น) | `applied`, `errors`: เอกสารการตั้งค่าตาม [`device-settings.md`](device-settings.md) ชุดเดียวกับที่ server ส่งที่ `mcold/v1/<sn>/config` เฉพาะ key ที่ระบุไว้ |
 | `GET_NETWORK` | ✎ | | `wifi`: **5 ช่องเสมอ** `[{"slot":1,"ssid":"…","dhcp":true[,"ip","gateway","subnet","dns"]}, {"slot":2,"ssid":null}, …]`, `ota_base` ไม่มีรหัสผ่าน ต้อง AUTH (ดูหัวข้อ Wi-Fi 5 ช่อง) |
 | `GET_SETTINGS` | | | เนื้อหาของ event SETTINGS แบบขอเอง; `network` (Wi-Fi 5 ช่องแบบเดียวกับ `GET_NETWORK`) มีหลัง AUTH |
@@ -450,7 +456,7 @@ byte 1.. ส่วนหนึ่งของ JSON แบบ UTF-8
 
 1. เรียก `STOP_TRIP` (ถ้า trip ยังวิ่ง)
 2. รับทั้ง trip ด้วย **`SEND_TRIPS {"trip_id":"<uuid>"}`** ให้กล่องส่งมาเองพร้อมความคืบหน้า (ข้อ 7, dev.70 ขึ้นไป) หรืออ่านเองด้วย `READ_LOG_CHUNK` ทีละ 16 แถว (`trip_id`, `from`, `max`) จนได้ `next` เป็น `null` แบบเดิม แต่ละ record เป็น base64 ของแถว 32 ไบต์ (แถวแรกยาวกว่าเพราะมี header) ผังไบต์อยู่ใน `firmware/src/record.h`
-3. แปลงเป็น CSV คอลัมน์ตามตารางด้านล่าง (คอลัมน์ชุดเดียวกับไฟล์ที่กล่องทำให้บนไดรฟ์ USB) ชื่อไฟล์ `TRIP_<SN>_<YYMMDDhhmm>.csv` เช่น `TRIP_mCDV1-L0169-1069-002_2610071424.csv` (SN เต็มตามฉลาก + เวลาท้องถิ่นตอนเริ่ม trip) ขึ้นบรรทัดด้วย CRLF
+3. แปลงเป็น CSV คอลัมน์ตามตารางด้านล่าง (คอลัมน์ชุดเดียวกับไฟล์ที่กล่องทำให้บนไดรฟ์ USB) ชื่อไฟล์ `TRIP_<SN>_<YYMMDD><NN>.csv` เช่น `TRIP_mCDV1-L0169-1069-002_26121708.csv` (SN เต็มตามฉลาก + `trip_date` แบบ 6 หลัก + `trip_number` อย่างน้อย 2 หลัก) ขึ้นบรรทัดด้วย CRLF
 4. ส่งไฟล์ขึ้น server
 5. server ตอบว่าเก็บแล้ว → เรียก `MARK_DELIVERED {"trip_id":"<uuid>"}` (ต้อง AUTH) กล่องจะไม่ส่ง trip นี้ทาง Wi-Fi อีก ถ้าส่งไม่สำเร็จ ไม่ต้องเรียก กล่องยังถือว่า "รอส่ง" และส่งทาง Wi-Fi เองภายหลัง
 
