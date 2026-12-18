@@ -179,8 +179,11 @@ struct GnssPlan {
   uint8_t misses;           // sessions in a row without a fix
   uint32_t long_trip;       // the trip that had its first, long session; 0: none
   uint32_t defer_trip;      // the trip whose first slot the phone's position took; 0: none
+  uint32_t moves_at_end;    // g_moves when the last session ended
+  uint32_t last_end;        // mono_ms() it ended; 0: none yet
+  uint8_t deaf;             // sessions in a row that heard no satellite at all
 };
-const uint32_t GNSS_PLAN_MAGIC = 0x47504C34;   // "GPL4"
+const uint32_t GNSS_PLAN_MAGIC = 0x47504C35;   // "GPL5"
 RTC_DATA_ATTR GnssPlan g_gnss_plan;
 
 // A trip's first session searches up to ten minutes, and does not give
@@ -190,6 +193,33 @@ RTC_DATA_ATTR GnssPlan g_gnss_plan;
 // Motion no longer brings a session forward: the accelerometer does not
 // wake the box (decided 2026-12-17).
 const uint32_t GNSS_FIRST_SESSION_MS = 600000;
+
+// On battery, during a trip (decided 2026-12-18, balancing the position
+// against the battery): trip 9 on box 002 sat still indoors for 20 h and
+// searched every 5 minutes, a minute each at ~110 mA, 24 mA averaged: 30 %
+// of the cell. Now
+//  - a box that has not moved since the last search does not search
+//    again for up to GNSS_STILL_MS: its position is the one it has. A
+//    moving box searches every period, as before (the Ratchaburi route);
+//  - a session hearing no satellite at all gives up after
+//    GNSS_NOTHING_HEARD_MS (was a minute);
+//  - after GNSS_DEAF_SESSIONS such sessions in a row (a closed truck, a
+//    cold room), a moving box searches every GNSS_DEAF_SLOTS periods until
+//    it hears one.
+// Motion is the LIS2DW12's: counted awake, and latched while asleep (it
+// does not wake the box). Rows of a still box carry its position as "last".
+const uint32_t GNSS_STILL_MS = 30 * 60000;
+const uint8_t GNSS_DEAF_SESSIONS = 3;
+const uint32_t GNSS_DEAF_SLOTS = 3;
+
+// Motion seen, through deep sleep (zero after a reset): the GNSS plan
+// compares it with its value when the last session ended.
+RTC_DATA_ATTR uint32_t g_moves;
+
+void note_motion(const AccelEvent &ev) {
+  g_moves++;
+  trip_note_motion(ev);
+}
 
 bool trip_active(void) {
   TripStatus s;
@@ -206,7 +236,7 @@ const uint32_t GNSS_BATT_COLD_SESSION_MS = 180000;
 // Not one satellite heard in this long: the box is indoors (or in a
 // container), and the rest of the session would only cost current. The
 // night of 2026-10-02 spent ~3 mA on full-length sessions in a room.
-const uint32_t GNSS_NOTHING_HEARD_MS = 60000;
+const uint32_t GNSS_NOTHING_HEARD_MS = 30000;
 
 // The next trip sample, through deep sleep.
 struct SamplePlan {
@@ -399,7 +429,7 @@ void task_sensors(void *) {
           g_motion_blanked++;
         } else {
           report_motion(ev, "");
-          trip_note_motion(ev);
+          note_motion(ev);
           handle_tap(ev);
         }
       }
@@ -481,9 +511,28 @@ void gnss_defer_for_app(void) {
   if (!trip_app_position(nullptr)) return;
   g_gnss_plan.defer_trip = s.id;
   g_gnss_plan.next_at = gnss_plan_next(now_ms());
+  // The phone's position is where the box is now: still from here on
+  // means no search (gnss_still).
+  g_gnss_plan.moves_at_end = g_moves;
+  g_gnss_plan.last_end = now_ms() ? now_ms() : 1;
   printf("[gnss] the phone gave the trip's position: first search in %lu s\n",
          (unsigned long)((g_gnss_plan.next_at - now_ms()) / 1000));
   fflush(stdout);
+}
+
+// On battery during a trip: the box has not moved since the last search
+// (or since the phone gave its position), has a position to keep, and
+// searched less than GNSS_STILL_MS ago. The trip's first session without
+// the phone's position is never skipped.
+bool gnss_still(uint32_t now) {
+  TripStatus s;
+  trip_status(&s);
+  if (!s.active || g_moves != g_gnss_plan.moves_at_end || !g_gnss_plan.last_end) return false;
+  const bool app = trip_app_position(nullptr);
+  if (!app && g_gnss_plan.long_trip != s.id) return false;
+  GnssFix f;
+  if (!app && !(gnss_last_fix(&f) && f.at_ms)) return false;
+  return now - g_gnss_plan.last_end < GNSS_STILL_MS;
 }
 
 bool gnss_wanted(bool battery) {
@@ -508,6 +557,17 @@ void task_gnss(void *) {
     const bool due = held || (wanted && (!next || (int32_t)(t0 - next) >= 0 ||
                                          gnss_first_pending()));
     pm_next(Duty::Gnss, battery && wanted ? (next ? next : t0) : 0);
+    if (due && !held && battery && gnss_still(t0)) {
+      g_gnss_plan.next_at = gnss_plan_next(t0);
+      printf("[gnss] not moved since the last search %lu s ago: none now, next in %lu s\n",
+             (unsigned long)((t0 - g_gnss_plan.last_end) / 1000),
+             (unsigned long)((g_gnss_plan.next_at - t0) / 1000));
+      fflush(stdout);
+      pm_next(Duty::Gnss, g_gnss_plan.next_at);
+      pm_done(Duty::Gnss);
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
     if (!due || !health_should_try(Dev::Gnss, t0) || !gnss_power_on()) {
       if (due && gnss_first_pending()) {
         // The module cannot be had: no long session for this trip, or the
@@ -543,7 +603,11 @@ void task_gnss(void *) {
     const bool hot = gnss_last_fix(&prior) && prior.at_ms && start - prior.at_ms < GNSS_HOT_MS;
     TripStatus ts;
     trip_status(&ts);
-    const bool first = ts.active && g_gnss_plan.long_trip != ts.id;
+    // With the phone's position, the long first session waits for the box
+    // to move: a still box keeps the phone's position (short sessions).
+    const bool moved = g_moves != g_gnss_plan.moves_at_end;
+    const bool first = ts.active && g_gnss_plan.long_trip != ts.id &&
+                       (moved || !battery || !trip_app_position(nullptr));
     if (first) g_gnss_plan.long_trip = ts.id;
     const uint32_t limit = first ? GNSS_FIRST_SESSION_MS
                            : battery ? (hot ? GNSS_BATT_SESSION_MS : GNSS_BATT_COLD_SESSION_MS)
@@ -551,6 +615,7 @@ void task_gnss(void *) {
     if (first) printf("[gnss] the trip's first fix: up to %lu s\n", (unsigned long)(limit / 1000));
     g_gnss_on = true;
     int fixes = 0;
+    bool heard_any = false;
     while (now_ms() - start < limit ||
            (int32_t)(g_gnss_hold_until - now_ms()) > 0) {
       beat(Job::Gnss);
@@ -567,6 +632,7 @@ void task_gnss(void *) {
           m.boot = time_boot_count();
         }
         m.seconds++;            // one pump per second: seconds of GNSS on
+        if (k.heard) heard_any = true;
         if (k.in_view > m.in_view) m.in_view = k.in_view;
         if (k.heard > m.heard) m.heard = k.heard;
         if (k.best_snr > m.best_snr) m.best_snr = k.best_snr;
@@ -583,7 +649,7 @@ void task_gnss(void *) {
           (int32_t)(g_gnss_hold_until - now_ms()) <= 0) {
         GnssSky k;
         gnss_sky(&k);
-        if (!k.in_view && !k.heard) {
+        if (!k.heard) {
           printf("[gnss] nothing heard in %lu s: indoors, giving up\n",
                  (unsigned long)(GNSS_NOTHING_HEARD_MS / 1000));
           break;
@@ -626,6 +692,17 @@ void task_gnss(void *) {
     // No stretching while sessions fail (2026-10-26): every period, on
     // battery or USB alike.
     g_gnss_plan.next_at = gnss_plan_next(now_ms());
+    g_gnss_plan.moves_at_end = g_moves;
+    g_gnss_plan.last_end = now_ms() ? now_ms() : 1;
+    g_gnss_plan.deaf = heard_any ? 0 : (uint8_t)(g_gnss_plan.deaf < 255 ? g_gnss_plan.deaf + 1 : 255);
+    if (battery && g_gnss_plan.deaf >= GNSS_DEAF_SESSIONS) {
+      // Nothing heard, session after session: a closed space. Searched
+      // every few periods until a satellite is heard again.
+      const uint32_t period = (uint32_t)config().gnss_period_s * 1000;
+      g_gnss_plan.next_at = gnss_plan_next(now_ms() + (GNSS_DEAF_SLOTS - 1) * period);
+      printf("[gnss] %u sessions heard nothing: next in %lu s\n", (unsigned)g_gnss_plan.deaf,
+             (unsigned long)((g_gnss_plan.next_at - now_ms()) / 1000));
+    }
     if (got) {
       printf("[gnss] fix %.6f, %.6f  %u sats  hdop %.1f\n", f.lat_deg,
              f.lon_deg, f.sats, f.hdop);
@@ -1631,7 +1708,7 @@ void before_sleep(void) {
   if (g_accel_up && accel_int_level()) {
     AccelEvent ev;
     if (accel_take_event(&ev) && !buzzer_recent(BUZZER_BLANK_MS)) {
-      trip_note_motion(ev);
+      note_motion(ev);
       handle_tap(ev);    // a knock that came just before sleep (tap_test)
     }
   }
@@ -2328,7 +2405,7 @@ extern "C" void app_main(void) {
     report_motion(pending, pm_wake() == Wake::Motion ? " woke the box:" : " before boot:");
     // Latched while the chip slept (that is what woke it) or before a
     // reset: motion all the same, and the trip counts it.
-    trip_note_motion(pending);
+    note_motion(pending);
   }
   handle_tap(pending);   // a double tap that woke the box (tap_test)
   printf("type: help\n");

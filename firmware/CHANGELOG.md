@@ -38,6 +38,20 @@ To cut a release:
 
 P7, power: in progress.
 
+- **GNSS balanced against the battery; every row complete** (2026-12-18):
+  trip 9 on box 002 sat still indoors 20 h and searched every 5 minutes,
+  60 s at ~110 mA each: 24 mA averaged, 30 % of the cell. On battery a box
+  that has not moved since its last search (`g_moves`, the accelerometer's
+  events through sleep) skips searches for up to 30 min; a moving one
+  searches every period as before; a session hearing nothing gives up
+  after 30 s (was 60, and in_view no longer keeps it going); three deaf
+  sessions in a row stretch a moving box to every third period. With the
+  phone's position the long first session waits for motion. Rows without
+  a reading of their own take the trip's last battery and position (and a
+  temperature up to 10 min old); after a reset they come from the trip's
+  last rows, and POWER_ON waits for the sensors. 0.7.0-dev.79, on box 002:
+  its POWER_ON row after the flash came complete.
+
 - **Every trip, not the oldest 64** (2026-12-17): the trip list was read
   into 64-entry arrays, oldest first, so a log of more trips (box 002: 68)
   hid its newest from the upload (the server saw today's #4, not #5-#7,

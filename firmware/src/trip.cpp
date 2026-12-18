@@ -180,6 +180,38 @@ RTC_DATA_ATTR AppPos g_app;
 bool app_pos_on(void) { return g_app.magic == APP_POS_MAGIC && g_app.trip == g_id; }
 
 // The position columns: the newest fix there is.
+// Every row complete (decided 2026-12-18): the last battery percent and
+// position a row of this trip carried stand in when a row has none of its
+// own -- an event at a wake before the gauge was read, rows after a reset
+// (the fix and the phone's position live in RAM and RTC memory). Kept
+// through deep sleep; after a reset, from the trip's last rows.
+struct Fallback {
+  uint32_t magic;
+  uint32_t trip;
+  uint8_t batt;             // 0xFF: none yet
+  bool pos;
+  int32_t lat_e7, lon_e7;
+};
+const uint32_t FALLBACK_MAGIC = 0x46424B31;   // "FBK1"
+RTC_DATA_ATTR Fallback g_fb;
+
+bool fb_on(void) { return g_fb.magic == FALLBACK_MAGIC && g_fb.trip == g_id; }
+
+void fb_learn(const LogRow &r) {
+  if (!fb_on()) g_fb = {FALLBACK_MAGIC, g_id, 0xFF, false, 0, 0};
+  if (r.battery != 0xFF) g_fb.batt = r.battery;
+  if (r.gnss != GNSS_NONE) {
+    g_fb.pos = true;
+    g_fb.lat_e7 = r.lat_e7;
+    g_fb.lon_e7 = r.lon_e7;
+  }
+}
+
+// A temperature reading this old still stands for a row with none newer
+// (an event at a wake, before the sensor pass): the box samples every
+// few minutes, and the probe has not reported a fault.
+const uint32_t TEMP_STAND_IN_MS = 10 * 60000;
+
 void set_gnss(LogRow *r, uint32_t t) {
   // The phone's position, until GNSS has one newer.
   if (app_pos_on()) {
@@ -218,11 +250,18 @@ LogRow snapshot(uint8_t event, int32_t detail) {
   const uint32_t t = now_ms();
   // A reading more than a minute old is not this row's reading.
   const bool fresh = g_temp_at && t - g_temp_at <= 60000 && g_temp_st == TempStatus::Ok;
-  r.temp_c100 = fresh ? (int16_t)lroundf(calibrated(g_temp_c) * 100.0f) : I16_NONE;
+  const bool recent = g_temp_at && t - g_temp_at <= TEMP_STAND_IN_MS && g_temp_st == TempStatus::Ok;
+  r.temp_c100 = fresh || recent ? (int16_t)lroundf(calibrated(g_temp_c) * 100.0f) : I16_NONE;
   r.alarms = (uint8_t)g_alarms;
   set_gnss(&r, t);
+  if (r.gnss == GNSS_NONE && fb_on() && g_fb.pos) {
+    r.gnss = GNSS_LAST;
+    r.lat_e7 = g_fb.lat_e7;
+    r.lon_e7 = g_fb.lon_e7;
+  }
   r.motion = g_motion_since_row;
   r.battery = g_have_pwr && g_pwr.cell_valid ? (uint8_t)lroundf(g_pwr.soc_percent) : 0xFF;
+  if (r.battery == 0xFF && fb_on()) r.battery = g_fb.batt;
   r.internet = g_link;
   r.detail = detail;
   return r;
@@ -358,10 +397,21 @@ struct Held {
 };
 Held g_held = {};
 
+// The POWER_ON row of a trip resumed after a reset, taken at boot and
+// written once the sensors have reported (the temperature and the gauge
+// come a few seconds after the trip resumes), or before any other row.
+struct PowerOn {
+  bool on;
+  LogRow r;
+};
+PowerOn g_pon = {};
+void write_pon(void);
+
 TripErr put(const LogRow &r, const RowHeader *h = nullptr, const RowSummary *sum = nullptr,
             bool starting = false) {
   // Rows stay in the order they were taken: a held sample goes first.
   if (g_held.on) commit_held();
+  if (g_pon.on && r.event != RE_POWER_ON) write_pon();
   uint8_t buf[LOG_PAYLOAD_MAX];
   const size_t n = row_encode(r, h, sum, buf, sizeof(buf));
   if (!n) return TripErr::Flash;
@@ -374,10 +424,26 @@ TripErr put(const LogRow &r, const RowHeader *h = nullptr, const RowSummary *sum
   switch (e) {
     case LogErr::Ok:
       g_motion_since_row = 0;   // counted into this row
+      fb_learn(r);
       return TripErr::Ok;
     case LogErr::Full: return TripErr::LogFull;
     default:           return TripErr::Flash;
   }
+}
+
+void write_pon(void) {
+  if (!g_pon.on) return;
+  g_pon.on = false;
+  LogRow r = g_pon.r;
+  const LogRow now = snapshot(RE_POWER_ON, r.detail);
+  if (r.temp_c100 == I16_NONE) r.temp_c100 = now.temp_c100;
+  if (r.battery == 0xFF) r.battery = now.battery;
+  if (r.gnss == GNSS_NONE && now.gnss != GNSS_NONE) {
+    r.gnss = now.gnss;
+    r.lat_e7 = now.lat_e7;
+    r.lon_e7 = now.lon_e7;
+  }
+  put(r);
 }
 
 // An event row, during a trip.
@@ -462,6 +528,9 @@ struct Rebuild {
   TripParams p;
   uint16_t alarms;     // active at the last row
   bool acked;
+  uint8_t batt = 0xFF;   // the last battery and position a row carried
+  bool pos = false;
+  int32_t lat_e7 = 0, lon_e7 = 0;
 };
 
 bool rebuild_visit(const LogRecord &r, void *ctx) {
@@ -476,6 +545,12 @@ bool rebuild_visit(const LogRecord &r, void *ctx) {
   // alarms, so the last row says which.
   b->alarms = row.alarms;
   b->t.motion += row.motion;
+  if (row.battery != 0xFF) b->batt = row.battery;
+  if (row.gnss != GNSS_NONE) {
+    b->pos = true;
+    b->lat_e7 = row.lat_e7;
+    b->lon_e7 = row.lon_e7;
+  }
   switch (row.event) {
     case RE_TRIP_START:
       if (h.valid) {
@@ -582,7 +657,8 @@ void trip_init(const char *sn) {
     g_low_since = g_kept.low_since;
     return;
   }
-  event(RE_POWER_ON, (int32_t)esp_reset_reason());
+  g_fb = {FALLBACK_MAGIC, id, b.batt, b.pos, b.lat_e7, b.lon_e7};
+  g_pon = {true, snapshot(RE_POWER_ON, (int32_t)esp_reset_reason())};
   printf("[trip] resumed trip %08lX after a reset (%lu samples so far)\n",
          (unsigned long)id, (unsigned long)g_t.samples);
 }
@@ -598,6 +674,7 @@ void trip_before_sleep(void) {
   if (!g_mx) return;
   Lock l;
   commit_held();          // RAM does not survive deep sleep
+  write_pon();
   g_kept = {KEPT_MAGIC, g_active ? g_id : 0, g_temp_st, g_temp_c, g_temp_at,
             g_probe_bad_since, g_probe_fault_logged, g_motion_since_row, g_usb, g_link,
             g_high_since, g_low_since};
@@ -776,6 +853,7 @@ void trip_note_temp(TempStatus st, float c) {
   g_temp_c = c;
   g_temp_at = t;
   if (!g_active) return;
+  if (g_pon.on && g_have_pwr) write_pon();
 
   if (st == TempStatus::Ok) {
     if (g_probe_fault_logged) event(RE_PROBE_OK);
@@ -809,6 +887,7 @@ void trip_note_power(const PowerStatus &ps) {
   Lock l;
   g_pwr = ps;
   g_have_pwr = true;
+  if (g_active && g_pon.on && g_temp_at && now_ms() - g_temp_at <= 60000) write_pon();
   // Power plugged in or pulled out during a trip: a row each way. The
   // first look after a reset only learns the state.
   if (ps.charger_valid) {

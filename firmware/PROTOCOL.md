@@ -333,7 +333,7 @@ server stores one table, and the CSV a person opens has the same columns
 | `gnssstate` | `fix` (within the last sample period), `app` (the phone's position from `START_TRIP`, within the period; 0.7.0-dev.77), `last` (an older fix), `none` |
 | `latitude` / `longitude` | degrees; `null` with `none` |
 | `motion` | motion events since the previous row |
-| `battery` | state of charge, %; `null` unknown |
+| `battery` | state of charge, %; the last known when this row had no reading (0.7.0-dev.79); `null` none yet in the trip |
 | `internet` | how the last upload attempt went: `online`, `wifi_only` (Wi-Fi, no broker), `offline` |
 | `detail` | per event, in words (below); usually empty |
 
@@ -456,7 +456,24 @@ indoors; later ones are the usual short sessions, one per sample period
 `lon` (degrees, both or neither). The trip's rows carry it as `app` until
 GNSS has a newer fix (`last` once older than a sample period), and GNSS
 skips the trip's first slot: its first, long session starts at the next
-one. Kept through deep sleep, not through a reset.
+one. Kept through deep sleep; after a reset the rows go on with the last
+position the trip's rows carried (`last`).
+
+**GNSS on battery (0.7.0-dev.79).** A box that has not moved (LIS2DW12
+motion, latched through sleep) since its last search does not search for
+up to 30 minutes: its rows keep that position as `last`. A moving box
+searches every `gnss_period_s`. A session that hears no satellite gives
+up after 30 s, and after three such in a row a moving box searches every
+third period until it hears one. A trip begun with the phone's position
+has its long first session once the box moves. On USB power nothing
+changes. (Trip 9 on box 002, still indoors for 20 h, averaged 24 mA.)
+
+**Every row complete (0.7.0-dev.79).** A row with no reading of its own
+carries the last one: the battery percent and the position the trip's
+rows last carried, a temperature reading up to 10 minutes old (no probe
+fault). After a reset the `POWER_ON` row waits for the sensors (a few
+seconds) or the next row. `null` remains only for what was never known
+in the trip (no position yet, the clock without time, a faulty probe).
 
 ### Firmware updates (OTA)
 
