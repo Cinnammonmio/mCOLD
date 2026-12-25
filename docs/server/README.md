@@ -7,6 +7,7 @@
 | [`server-mqtt-brief.md`](server-mqtt-brief.md) | สิ่งที่ server ต้องทำ เรียงตามความสำคัญ: ACK, รูปแบบแถว, OTA, การตั้งค่า, ความปลอดภัย, คำถามที่ต้องตอบ | [`pdf/`](pdf/) |
 | [`mqtt-topics.md`](mqtt-topics.md) | ทุก topic ใครส่งใครรับ ตัวอย่างข้อความ | [`pdf/`](pdf/) |
 | [`trip-data-flow.md`](trip-data-flow.md) | ข้อมูล trip ไปไหนบ้าง: ระหว่าง trip, จบ trip, ส่งทาง Wi-Fi, ส่งทางแอป | [`pdf/`](pdf/) |
+| [`../OTA.md`](../OTA.md) | อัปเดต firmware ทั้ง 3 ทาง: server สั่ง, กล่องเช็คเวอร์ชันเองหลังจบ trip, แอปส่งทาง BLE | |
 
 เกี่ยวกับแอป: [`../app/`](../app/README.md) ค่าตั้งของกล่องที่ server ส่งได้ (เอกสาร `config`) อยู่ที่ [`../app/device-settings.md`](../app/device-settings.md)
 
