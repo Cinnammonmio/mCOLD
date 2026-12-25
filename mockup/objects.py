@@ -24,7 +24,7 @@ SCENES = {
     "state_A3_out_of_range": "o=device_front&scr=A3&led=-,1,-",
     "state_A4_alarm": "o=device_front&scr=A4&led=0,-,-",
     "state_C1_summary": "o=device_front&scr=C1&led=-,-,-",
-    # the 6-slot dock, holding six charging TCOLDs
+    # the 6-slot dock, holding six charging TLOGSs
     "dock_with_6": "o=dock",
     "dock_front": "o=dock_front",
     "dock_back": "o=dock_back",

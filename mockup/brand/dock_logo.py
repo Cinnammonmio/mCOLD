@@ -1,14 +1,14 @@
-"""TCOLD DOCK Station logos, built on the TCOLD wordmark from logo.py.
+"""TLOGS DOCK Station logos, built on the TLOGS wordmark from logo.py.
 
-- horizontal: TCOLD | DOCK over STATION, for the dock's front, slide headers and labels
-- stacked:    TCOLD over DOCK STATION, for square spaces
-- symbol:     the TCOLD T over the dock seen from the front, six TCOLD standing in it
+- horizontal: TLOGS | DOCK over STATION, for the dock's front, slide headers and labels
+- stacked:    TLOGS over DOCK STATION, for square spaces
+- symbol:     the TLOGS T over the dock seen from the front, six TLOGS standing in it
 
-DOCK is Unbounded Bold like COLD; STATION is Unbounded Regular, tracked out to the width
+DOCK is Unbounded Bold like LOGS; STATION is Unbounded Regular, tracked out to the width
 of DOCK (horizontal) or set with DOCK to the width of the wordmark (stacked).
 All text is converted to outlines, so the SVGs need no fonts.
 
-usage: python mockup/brand/dock_logo.py      -> mockup/brand/TCOLD_DOCK_STATION_*.svg
+usage: python mockup/brand/dock_logo.py      -> mockup/brand/TLOGS_DOCK_STATION_*.svg
 """
 import math, sys
 from pathlib import Path
@@ -25,7 +25,7 @@ UB = lambda w: font_file(w)
 
 
 def wordmark():
-    """TCOLD outlines at cap height CAP, ink from x 0; returns (svg paths with fills as {t}/{cold}), width."""
+    """TLOGS outlines at cap height CAP, ink from x 0; returns (svg paths with fills as {t}/{cold}), width."""
     tp, tw = t_path()
     scale = CAP / TTFont(UB(logo.WEIGHT))["OS/2"].sCapHeight; gap = 0.105 * CAP
     paths, right = cold_paths(scale, tw + gap, gap, logo.WEIGHT)
@@ -80,7 +80,7 @@ def stacked(c, name):
 
 
 def symbol(name, bg, t, devices, body, light):
-    """Square mark: the T over the dock seen from the front, six TCOLD standing in it,
+    """Square mark: the T over the dock seen from the front, six TLOGS standing in it,
     each with its side light on (charging)."""
     S = 1000; tp, tw = t_path(); k = 0.84
     tx, ty = (S - tw * k) / 2, 120
@@ -99,9 +99,9 @@ def symbol(name, bg, t, devices, body, light):
 
 
 if __name__ == "__main__":
-    print(horizontal(LIGHT, "TCOLD_DOCK_STATION_logo"))
-    print(horizontal(DARK, "TCOLD_DOCK_STATION_logo_on_dark"))
-    print(stacked(LIGHT, "TCOLD_DOCK_STATION_stacked"))
-    print(stacked(DARK, "TCOLD_DOCK_STATION_stacked_on_dark"))
-    print(symbol("TCOLD_DOCK_STATION_symbol", "#0b3550", "#1aa5b5", "#ffffff", "#1aa5b5", "#3fd47a"))
-    print(symbol("TCOLD_DOCK_STATION_symbol_on_light", None, "url(#tg)", "#c9d8de", "#0b3550", "#3fd47a"))
+    print(horizontal(LIGHT, "TLOGS_DOCK_STATION_logo"))
+    print(horizontal(DARK, "TLOGS_DOCK_STATION_logo_on_dark"))
+    print(stacked(LIGHT, "TLOGS_DOCK_STATION_stacked"))
+    print(stacked(DARK, "TLOGS_DOCK_STATION_stacked_on_dark"))
+    print(symbol("TLOGS_DOCK_STATION_symbol", "#0b3550", "#1aa5b5", "#ffffff", "#1aa5b5", "#3fd47a"))
+    print(symbol("TLOGS_DOCK_STATION_symbol_on_light", None, "url(#tg)", "#c9d8de", "#0b3550", "#3fd47a"))

@@ -39,7 +39,7 @@ h1 img{width:470px;display:block}
 
 <div class="title">
   <div class="kicker">THANES · Smart Cold Chain</div>
-  <h1><img src="brand/TCOLD_lockup.svg" alt="TCOLD"></h1>
+  <h1><img src="brand/TLOGS_lockup.svg" alt="TLOGS"></h1>
   <p class="lead">อุปกรณ์ติดตามอุณหภูมิกล่องขนส่งยาและเวชภัณฑ์ บันทึกทุก 5 นาที แจ้งเตือนเมื่อออกนอกช่วง ตลอดเส้นทางขนส่ง</p>
   <div class="chips">
     <span class="chip" data-i="temperature">Thermocouple Type K</span>
@@ -98,7 +98,7 @@ K.callout(svg, box, A.led, co.led[0], co.led[1], 'l',
   '<span class="dots"><i style="background:#ff3b3b"></i><i style="background:#22c8f0"></i><i style="background:#ffb020"></i></span>ไฟสถานะ RGB 3 ดวง',
   'ซ้าย สินค้า (แดง = alarm) · กลาง ทริป (ฟ้า)<br>ขวา ตัวเครื่อง (เหลือง = ต้องตรวจ)', {w: 380});
 K.callout(svg, box, A.back, co.back[0], co.back[1], 'r', 'เคสหลังสีเทอร์ควอยซ์', 'ตัวเครื่อง 87 × 87 × 12 มม.');
-K.callout(svg, box, A.probe, co.probe[0], co.probe[1], 'r', 'Thermocouple Type K', 'หัววัดสแตนเลส สายถักโลหะ');
+K.callout(svg, box, A.probe, co.probe[0], co.probe[1], 'r', 'Thermocouple Type K', 'หัววัดสแตนเลส สายซิลิโคน');
 
 // phone with the app, tapping the NFC area of the box
 const ph = K.qjson('ph', [1330, 170]);
@@ -106,7 +106,7 @@ const phone = document.createElement('div'); phone.className = 'phone'; phone.in
 phone.style.left = ph[0] + 'px'; phone.style.top = ph[1] + 'px'; phone.style.transform = 'perspective(1600px) rotateY(-14deg) rotateZ(2deg)';
 document.body.appendChild(phone);
 const lab = document.createElement('div'); lab.className = 'applabel';
-lab.innerHTML = '<b>แอป TCOLD</b><small>ดูอุณหภูมิสด กราฟทั้งทริป เริ่ม/หยุดทริป และส่งออก CSV</small>';
+lab.innerHTML = '<b>แอป TLOGS</b><small>ดูอุณหภูมิสด กราฟทั้งทริป เริ่ม/หยุดทริป และส่งออก CSV</small>';
 lab.style.left = (ph[0] - 45) + 'px'; lab.style.top = (ph[1] + 718) + 'px'; document.body.appendChild(lab);
 // NFC link: dashed arc from the NFC area on the box to the phone
 const [nx, ny] = A.nfc, px = ph[0] + 6, py = ph[1] + 150;

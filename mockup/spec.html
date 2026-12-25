@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8">
-<!-- TCOLD specification as slide objects. One object per load on a transparent page:
+<!-- TLOGS specification as slide objects. One object per load on a transparent page:
      ?o=sheet | card&g=<group> | kpi&k=<n> | dims   and  &t=light|dark
      objects.py renders every combination and trims each to its alpha.
      Sources for every number: README.md, docs/mCOLD_Firmware_Requirements_2026-09-19.md,
@@ -64,7 +64,7 @@ const GROUPS = {
     ['สวิตช์', 'เปิด/ปิด ตัดไฟทั้งเครื่อง'],
   ]],
   temp: ['การวัดอุณหภูมิ', 'Temperature', 'temperature', [
-    ['หัววัด', 'Thermocouple Type K<br>ปลอกสแตนเลส สายถักโลหะ'],
+    ['หัววัด', 'Thermocouple Type K<br>ปลอกสแตนเลส สายซิลิโคน'],
     ['ตัวแปลงสัญญาณ', 'MAX6675 · ความละเอียด 0.25 °C'],
     ['ช่วงวัด', '0 °C ขึ้นไป · เหมาะกับ 2–8 °C'],
     ['รอบบันทึก', 'ทุก 5 นาที (ตั้งได้ 5–60 นาที)'],
@@ -95,8 +95,8 @@ const GROUPS = {
     ['ป้องกันแบต', 'ต่ำกว่า 10% ไม่เริ่มทริปใหม่<br>ต่ำกว่า 5% ปิดเครื่องเองเพื่อถนอมแบต'],
     ['ประมวลผล', 'ESP32-S3 · PSRAM 8 MB'],
   ]],
-  // TCOLD Dock: README.md hardware table, requirements §6, schematic foam_dock P.3
-  dock: ['TCOLD Dock', 'Charging dock', 'battery-charging', [
+  // TLOGS Dock: README.md hardware table, requirements §6, schematic foam_dock P.3
+  dock: ['TLOGS Dock', 'Charging dock', 'battery-charging', [
     ['จำนวนช่อง', '6 ช่อง ชาร์จพร้อมกัน'],
     ['ขนาด', '164.5 × 119.4 × 59.4 มม.'],
     ['ไฟเข้า', `USB-C PD จาก adapter ภายนอก 45&nbsp;W${tg(T)}`],
@@ -132,7 +132,7 @@ else if (o === 'kpi') {
   const [ic, n, u, d] = KPIS[+K.Q.get('k')];
   stage.innerHTML = `<div class="kpi"><i>${await icon(ic)}</i><div><div class="n">${n}<small>${u}</small></div><div class="d">${d}</div></div></div>`;
 } else if (o === 'sheet') {
-  const logo = t === 'dark' ? 'TCOLD_lockup_on_dark' : 'TCOLD_lockup';
+  const logo = t === 'dark' ? 'TLOGS_lockup_on_dark' : 'TLOGS_lockup';
   // first column opens with the dimension drawing; the page is rendered taller than 1080 for this
   const cols = [['dims', 'body'], ['temp', 'sense'], ['link', 'data', 'power']];
   let html = `<div class="sheet"><div class="top"><img src="brand/${logo}.svg"><div><b>ข้อมูลจำเพาะ</b>Specifications · THANES Smart Cold Chain</div></div><div class="grid">`;

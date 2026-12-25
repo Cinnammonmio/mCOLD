@@ -1,19 +1,19 @@
-// TCOLD presentation draft: three sections (product, function, specification) on a plain
-// TCOLD theme, so the slides can be pasted into the house template and restyled there.
+// TLOGS presentation draft: three sections (product, function, specification) on a plain
+// TLOGS theme, so the slides can be pasted into the house template and restyled there.
 // Text uses the theme fonts only, so it takes the destination theme's fonts on paste.
 //
 // usage: node mockup/deck/build.js     (after python mockup/objects.py)
-//        -> mockup/out/TCOLD_presentation.pptx
+//        -> mockup/out/TLOGS_presentation.pptx
 const path = require('path'), fs = require('fs');
 const pptxgen = require('pptxgenjs');
 const sharp = require('sharp');
 
 const HERE = __dirname, MOCK = path.join(HERE, '..'), OBJ = path.join(MOCK, 'out/objects');
 const ICONS = path.join(MOCK, '../mcold-spec/icons');
-const OUT = path.join(MOCK, 'out/TCOLD_presentation.pptx');
+const OUT = path.join(MOCK, 'out/TLOGS_presentation.pptx');
 
 const THEME = {
-  name: 'TCOLD', headFontFace: 'Leelawadee UI', bodyFontFace: 'Leelawadee UI',
+  name: 'TLOGS', headFontFace: 'Leelawadee UI', bodyFontFace: 'Leelawadee UI',
   colors: {dk1: '14293A', lt1: 'FFFFFF', dk2: '0B3550', lt2: 'EEF5F7',
     accent1: '0E8391', accent2: '1AA5B5', accent3: 'C63737', accent4: 'E0A21A', accent5: '22A9D6', accent6: '5F707C',
     hlink: '0E8391', folHlink: '12506F'},
@@ -23,6 +23,7 @@ const HEX = THEME.colors;
 // PNG size from the IHDR header, for fitting images without distortion
 const pngSize = f => { const b = fs.readFileSync(f); return {w: b.readUInt32BE(16), h: b.readUInt32BE(20)}; };
 const obj = n => path.join(OBJ, n + '.png');
+const ratio = n => { const {w, h} = pngSize(obj(n)); return h / w; };   // height per unit width
 
 const iconCache = {};
 async function icon(name, hex) {
@@ -34,7 +35,7 @@ async function icon(name, hex) {
   return iconCache[k];
 }
 
-// pptxgenjs writes Office's stock colour scheme; put the TCOLD colours into the theme part
+// pptxgenjs writes Office's stock colour scheme; put the TLOGS colours into the theme part
 // so scheme colours on the slides resolve to them (and follow a later theme change)
 async function writeTheme(file, {name, colors, bodyFontFace: font}) {
   const JSZip = require('jszip');
@@ -53,13 +54,16 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     if (bad) throw new Error(`${n}: srgbClr "${bad[1]}" is not hex`);
   }
   zip.file(part, xml);
-  fs.writeFileSync(file, await zip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'}));
+  // copy file entries only: folder entries make cloud services refuse to open or co-edit the deck
+  const out = new JSZip();
+  for (const n of Object.keys(zip.files)) if (!zip.files[n].dir) out.file(n, await zip.files[n].async('nodebuffer'), {createFolders: false});
+  fs.writeFileSync(file, await out.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'}));
 }
 
 (async () => {
   const pres = new pptxgen();
   pres.layout = 'LAYOUT_WIDE';                  // 13.333 x 7.5 in
-  pres.title = 'TCOLD — Thanes Cold-chain Online Logging Device';
+  pres.title = 'TLOGS — Thanes Logistics Online Guard System';
   pres.company = 'THANES';
   pres.theme = {headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace};
   const C = pres.SchemeColor;
@@ -80,7 +84,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
       {placeholder: {options: {name: 'num', type: 'body', x: M, y: 2.0, w: 3, h: 1.3, fontSize: 72, bold: true, color: C.accent2}, text: ''}},
       {placeholder: {options: {name: 'title', type: 'title', x: M, y: 3.3, w: 8, h: 1.0, align: 'left', fontSize: 40, bold: true, color: C.background1}, text: ''}},
       {placeholder: {options: {name: 'body', type: 'body', x: M, y: 4.3, w: 7, h: 1.2, fontSize: 18, color: 'CFE3EA', valign: 'top'}, text: ''}},
-      {image: {x: W - M - 2.2, y: 6.65, w: 2.2, h: 2.2 * 409 / 2331, path: obj('TCOLD_logo_on_dark')}},
+      {image: {x: W - M - 2.2, y: 6.65, w: 2.2, h: 2.2 * ratio('TLOGS_logo_on_dark'), path: obj('TLOGS_logo_on_dark')}},
     ],
   });
   pres.defineSlideMaster({
@@ -88,7 +92,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     objects: [
       {placeholder: {options: {name: 'kicker', type: 'body', x: M, y: 0.35, w: 8, h: 0.35, fontSize: 12, bold: true, color: C.accent1, charSpacing: 3, margin: 0}, text: ''}},
       {placeholder: {options: {name: 'title', type: 'title', x: M, y: 0.68, w: W - 2 * M, h: 0.8, align: 'left', fontSize: 32, bold: true, color: C.text2, margin: 0, valign: 'top'}, text: ''}},
-      {image: {x: W - M - 1.3, y: 6.95, w: 1.3, h: 1.3 * 409 / 2331, path: obj('TCOLD_logo')}},
+      {image: {x: W - M - 1.3, y: 6.95, w: 1.3, h: 1.3 * ratio('TLOGS_logo'), path: obj('TLOGS_logo')}},
     ],
     slideNumber: {x: M, y: 6.92, w: 0.6, h: 0.3, fontSize: 10, color: C.accent6, margin: 0},
   });
@@ -125,13 +129,13 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
   {
     const s = pres.addSlide({masterName: 'COVER'});
     s.addText('THANES · SMART COLD CHAIN', {placeholder: 'kicker'});
-    s.addImage({path: obj('TCOLD_lockup_on_dark'), x: M, y: 1.65, w: 5.6, h: 5.6 * 540 / 2331, altText: 'TCOLD — Thanes Cold-chain Online Logging Device'});
+    s.addImage({path: obj('TLOGS_lockup_on_dark'), x: M, y: 1.65, w: 5.6, h: 5.6 * ratio('TLOGS_lockup_on_dark'), altText: 'TLOGS — Thanes Logistics Online Guard System'});
     s.addText('อุปกรณ์ติดตามอุณหภูมิกล่องขนส่งยาและเวชภัณฑ์', {placeholder: 'title'});
     s.addText('บันทึกทุก 5 นาที แจ้งเตือนเมื่อออกนอกช่วง ส่งข้อมูลขึ้นระบบอัตโนมัติ ตลอดเส้นทางขนส่ง', {placeholder: 'body'});
     // the device on a soft light panel so its navy shadow reads on the dark cover
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, {x: 7.25, y: 0.75, w: 5.5, h: 6.0, rectRadius: 0.3, fill: {color: 'F2F8FA'}, line: {type: 'none'}});
     pic(s, 'device_with_probe', 7.45, 1.0, 5.1, 5.5);
-    s.addNotes('TCOLD คืออุปกรณ์ติดกล่องโฟมขนส่งยาและเวชภัณฑ์ วัดอุณหภูมิด้วยหัววัด Thermocouple บันทึกทุก 5 นาที และแจ้งเตือนเมื่ออุณหภูมิออกนอกช่วงที่กำหนดของแต่ละทริป');
+    s.addNotes('TLOGS คืออุปกรณ์ติดกล่องโฟมขนส่งยาและเวชภัณฑ์ วัดอุณหภูมิด้วยหัววัด Thermocouple บันทึกทุก 5 นาที และแจ้งเตือนเมื่ออุณหภูมิออกนอกช่วงที่กำหนดของแต่ละทริป');
   }
 
   // =====================================================================
@@ -142,7 +146,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     s.addText('ตัวเครื่อง หัววัด ส่วนประกอบภายใน และแอป', {placeholder: 'body'});
   }
   {
-    const s = content('01 · PRODUCT', 'TCOLD ติดไปกับกล่อง ดูแลอุณหภูมิตลอดทริป');
+    const s = content('01 · PRODUCT', 'TLOGS ติดไปกับกล่อง ดูแลอุณหภูมิตลอดทริป');
     pic(s, 'device_with_probe', 0.4, 1.55, 7.2, 5.2);
     const x = 7.9, w = 4.85;
     await iconRow(s, x, 1.95, w, 'temperature', 'วัดและบันทึกทุก 5 นาที', 'หัววัด Thermocouple Type K วางในกล่อง ตัวเครื่องติดด้านนอก อ่านค่าได้จากจอทันที');
@@ -171,7 +175,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     card(s, M, 1.65, W - 2 * M, 3.0, 'F4F8FA');
     pic(s, 'thermocouple', M + 0.3, 1.8, W - 2 * M - 0.6, 2.7);
     const cols = [['temperature', 'ปลอกสแตนเลส', 'สอดเข้ากล่องโฟม วัดอุณหภูมิของสินค้าโดยตรง'],
-                  ['activity', 'สายถักโลหะ', 'ทนการพับและเสียดสีระหว่างขนย้าย'],
+                  ['activity', 'สายซิลิโคน', 'นิ่ม ดัดผ่านขอบฝากล่องได้ง่าย'],
                   ['chart-line', 'ความละเอียด 0.25 °C', 'แปลงสัญญาณด้วย MAX6675 เหมาะกับช่วง 2–8 °C'],
                   ['alert-triangle', 'รู้ทันทีถ้าหลุด', 'จอแสดง -- สีแดง ไฟขวาเหลือง ไม่แสดงค่าผิดเป็น 0 °C']];
     const cw = (W - 2 * M - 0.9) / 4;
@@ -194,7 +198,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     s.addNotes('ส่วนประกอบเรียงจากหน้าไปหลัง (ซ้ายไปขวาในภาพ) ภาพแยกชิ้นแต่ละชิ้นอยู่ในโฟลเดอร์ objects ชื่อ part_1 ถึง part_8');
   }
   {
-    const s = content('01 · PRODUCT', 'แอป TCOLD');
+    const s = content('01 · PRODUCT', 'แอป TLOGS');
     pic(s, 'phone_app_tilted', 8.3, 1.3, 4.4, 5.55);
     const rows = [['nfc', 'แตะเพื่อเชื่อมต่อ', 'แตะมือถือที่เครื่อง แอปเชื่อมต่อผ่าน Bluetooth เอง ไม่ต้องค้นหาเครื่อง'],
                   ['chart-line', 'ดูอุณหภูมิสดและกราฟทั้งทริป', 'ค่าล่าสุด ต่ำสุด/สูงสุด จำนวน alarm แบต และพื้นที่เก็บข้อมูล'],
@@ -205,7 +209,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     s.addNotes('หน้าจอในภาพเป็นภาพแนวคิดของแอป ตัวเลขตรงกับหน้าจอบนเครื่อง');
   }
   {
-    const s = content('01 · PRODUCT', 'TCOLD Dock ชาร์จ 6 เครื่องพร้อมกัน');
+    const s = content('01 · PRODUCT', 'TLOGS Dock ชาร์จ 6 เครื่องพร้อมกัน');
     pic(s, 'dock_with_6', 5.9, 1.35, 5.2, 5.0);
     pic(s, 'dock_back', 10.85, 4.55, 1.9, 1.75);
     txt(s, [{text: 'ด้านหลัง: USB-C 2 ช่อง', options: {bold: true, color: C.text2, fontSize: 12, breakLine: true}}, {text: 'ไฟเข้า PD · ต่อคอมพิวเตอร์', options: {color: C.accent6, fontSize: 11}}],
@@ -267,7 +271,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
   {
     const s = content('02 · FUNCTION', 'แตะ NFC เชื่อมต่อทันที');
     pic(s, 'nfc_tap_iphone', 5.6, 1.35, 7.2, 5.45);
-    const st = [['แตะด้านหลังมือถือที่โลโก้', 'จุด NFC อยู่ใต้โลโก้ TCOLD บนหน้าเครื่อง'],
+    const st = [['แตะด้านหลังมือถือที่โลโก้', 'จุด NFC อยู่ใต้โลโก้ TLOGS บนหน้าเครื่อง'],
                 ['ไฟหน้ากะพริบม่วง', 'เครื่องเปิด Bluetooth 60 วินาที จอขึ้นรหัสเครื่องให้ตรวจ'],
                 ['แอปเชื่อมต่อเอง', 'ไม่ต้องค้นหาหรือจับคู่ ดูข้อมูล เริ่ม/หยุดทริป หรือตั้งค่าได้ทันที']];
     st.forEach(([h, d], i) => {
@@ -357,7 +361,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
   {
     const s = content('02 · FUNCTION', 'ข้อมูลไปไหน');
     const y = 1.9, gap = 0.75, bw = (W - 2 * M - 3 * gap) / 4;
-    const nodes = [['device_front', 'TCOLD', 'บันทึกทุก 5 นาที'], ['wifi', 'Wi-Fi 2.4 GHz', 'MQTT · ส่งทันทีที่บันทึก'],
+    const nodes = [['device_front', 'TLOGS', 'บันทึกทุก 5 นาที'], ['wifi', 'Wi-Fi 2.4 GHz', 'MQTT · ส่งทันทีที่บันทึก'],
                    ['server', 'Server', 'เก็บถาวร ยืนยันกลับ (ACK)'], ['device-laptop', 'แอป / รายงาน', 'ดูย้อนหลังทั้งทริป']];
     for (let i = 0; i < nodes.length; i++) {
       const x = M + i * (bw + gap);
@@ -439,10 +443,10 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
     s.addNotes('แบตต่ำกว่า 10% เครื่องไม่ให้เริ่มทริปใหม่ ต่ำกว่า 5% จอขึ้น BATTERY EMPTY แล้วปิดเครื่องเองเพื่อถนอมแบต ข้อมูลไม่หาย');
   }
   {
-    const s = content('03 · SPECIFICATION', 'ข้อมูลจำเพาะ · TCOLD Dock');
+    const s = content('03 · SPECIFICATION', 'ข้อมูลจำเพาะ · TLOGS Dock');
     pic(s, 'dock_dimensions_light', M, 1.55, 6.6, 3.0);
     pic(s, 'dock_top', M + 1.2, 4.6, 4.2, 2.2);
-    table(s, 7.55, 1.65, W - M - 7.55, 'TCOLD Dock', [
+    table(s, 7.55, 1.65, W - M - 7.55, 'TLOGS Dock', [
       ['จำนวนช่อง', '6 ช่อง ชาร์จพร้อมกัน'], ['ขนาด', '164.5 × 119.4 × 59.4 มม.'], ['ไฟเข้า', 'USB-C PD 45 W' + TGT],
       ['ไฟแต่ละช่อง', '5 V · ตัดกระแสเกินแยกช่อง'], ['ต่อคอมพิวเตอร์', 'USB-C สายเดียว ผ่าน hub ในตัว'],
       ['การป้องกัน', 'TVS + eFuse ขาเข้า · ESD'], ['สถานะชาร์จ', 'ไฟข้างของแต่ละเครื่อง'], ['ตัว Dock', 'ไม่มี MCU ไม่มี firmware']]);
@@ -454,7 +458,7 @@ async function writeTheme(file, {name, colors, bodyFontFace: font}) {
   {
     const s = pres.addSlide({masterName: 'COVER'});
     s.addText('THANES · SMART COLD CHAIN', {placeholder: 'kicker'});
-    s.addImage({path: obj('TCOLD_lockup_on_dark'), x: M, y: 1.65, w: 5.6, h: 5.6 * 540 / 2331, altText: 'TCOLD'});
+    s.addImage({path: obj('TLOGS_lockup_on_dark'), x: M, y: 1.65, w: 5.6, h: 5.6 * ratio('TLOGS_lockup_on_dark'), altText: 'TLOGS'});
     s.addText('ขอบคุณ', {placeholder: 'title'});
     s.addText('Smart Cold Chain · Smart Lab · Smart Pharmacy · Smart AI', {placeholder: 'body'});
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, {x: 7.25, y: 0.75, w: 5.5, h: 6.0, rectRadius: 0.3, fill: {color: 'F2F8FA'}, line: {type: 'none'}});

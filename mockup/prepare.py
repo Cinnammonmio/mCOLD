@@ -26,7 +26,7 @@ if len(sys.argv) > 2 and sys.argv[1] == '--dock':     # the 6-slot dock goes to 
 else:
     src, out = sys.argv[1], os.path.join(here, 'build', 'stl')
 
-# e-paper textures: screens drawn by display-mock with the TCOLD device ID, at 8x,
+# e-paper textures: screens drawn by display-mock with the TLOGS device ID, at 8x,
 # each ink mapped to its panel tone. screen_tex.png is A2 TRIP ACTIVE; the others
 # (screen_<code>.png) show the device in other states on the FUNCTION slides.
 from PIL import Image
@@ -34,14 +34,14 @@ sys.path.insert(0, os.path.join(here, '..', 'display-mock'))
 import render as epd
 os.makedirs(os.path.join(here, 'build'), exist_ok=True)
 epd.OUT = __import__('pathlib').Path(here) / 'build'
-ID = dict(device='TCOLD-0117')
+ID = dict(device='TLOGS-0117')
 SCREENS = {
     'A1': lambda: epd.ready('epd_A1', battery=78, storage=2, **ID),
     'A2': lambda: epd.monitor('epd_A2', **ID, **epd.LIVE),
     'A3': lambda: epd.monitor('epd_A3', temp='8.4', red=True, minmax=('2.8', '8.4'), **ID, **epd.LIVE),
     'A4': lambda: epd.monitor('epd_A4', temp='11.6', alarm=True, minmax=('2.8', '11.6'), trip=True, shock=True,
                               wifi=True, cloud=False, gnss=True, battery=61, storage=7, **ID),
-    'B3': lambda: epd.takeover('epd_B3', title='TCOLD-0117', sub='Confirm this ID in the app to pair.',
+    'B3': lambda: epd.takeover('epd_B3', title='TLOGS-0117', sub='Confirm this ID in the app to pair.',
                                data='PAIRING WINDOW 60 S', **ID, **epd.LIVE),
     'C1': lambda: epd.detail('epd_C1', title='TRIP 0142', state='CLOSED', rows=(
         ('Duration', '3d 06h 12m'), ('Temperature', '2.8 / 6.1 ~C'), ('Alarms', '1 high|2 shock')),
@@ -50,7 +50,7 @@ SCREENS = {
 # six boxes charging in the dock, one per slot, each with its own ID and charge level
 for i, (soc, left) in enumerate([(100, None), (92, 9), (76, 24), (58, 41), (85, 15), (100, None)]):
     SCREENS[f'D{i + 1}'] = (lambda i=i, soc=soc, left=left: epd.charge(
-        f'epd_D{i + 1}', device=f'TCOLD-{117 + i:04d}', soc=soc, state='CHARGED' if left is None else 'FAST CHARGE',
+        f'epd_D{i + 1}', device=f'TLOGS-{117 + i:04d}', soc=soc, state='CHARGED' if left is None else 'FAST CHARGE',
         rows=(('SOURCE', 'DOCK'), ('CURRENT', '0.05 A' if left is None else '0.40 A'), ('FULL IN', 'DONE' if left is None else f'{left} MIN')),
         charging=True, wifi=True, cloud=True, gnss=False, battery=soc, storage=6))
 PANEL = {epd.WHITE: (234, 233, 226), epd.BLACK: (28, 29, 31), epd.RED: (184, 50, 46)}

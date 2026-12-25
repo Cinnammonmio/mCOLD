@@ -31,7 +31,7 @@ h1 img{height:44px;vertical-align:-3px;margin-left:10px}
 <canvas id="gl"></canvas>
 <svg id="lines"></svg>
 <div id="callouts"></div>
-<div class="title"><div class="kicker">Exploded View</div><h1>ส่วนประกอบภายใน <img src="brand/TCOLD_logo.svg" alt="TCOLD"></h1></div>
+<div class="title"><div class="kicker">Exploded View</div><h1>ส่วนประกอบภายใน <img src="brand/TLOGS_logo.svg" alt="TLOGS"></h1></div>
 
 <div class="inset" id="inset"><h3>บอร์ดหลัก · ด้านอุปกรณ์<small>มองจากด้านหลังเครื่อง</small></h3></div>
 <canvas id="gl2"></canvas><svg id="lines2"></svg>
@@ -71,7 +71,7 @@ const Lb = layer('battery'); K.mesh(G.battery, K.M.battery(), Lb);
   const c = document.createElement('canvas'); c.width = 1180; c.height = 740; const x = c.getContext('2d');
   x.fillStyle = '#0b3550'; x.fillRect(0, 0, 1180, 740); x.fillStyle = '#0e8391'; x.fillRect(0, 600, 1180, 140);
   x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.font = '700 150px Plex'; x.fillText('Li-Po 3.7 V', 590, 250);
-  x.font = '500 70px Plex'; x.fillStyle = '#9fdde5'; x.fillText('59 × 37 × 5 mm', 590, 420); x.fillStyle = '#fff'; x.font = '600 56px Plex'; x.fillText('TCOLD', 590, 670);
+  x.font = '500 70px Plex'; x.fillStyle = '#9fdde5'; x.fillText('59 × 37 × 5 mm', 590, 420); x.fillStyle = '#fff'; x.font = '600 56px Plex'; x.fillText('TLOGS', 590, 670);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(55, 34), new THREE.MeshPhysicalMaterial({map: t, roughness: .5, clearcoat: .3}));
   G.battery.computeBoundingBox(); m.position.set(0, 0, G.battery.boundingBox.max.z + .03); Lb.add(m);

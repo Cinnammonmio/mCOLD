@@ -1,4 +1,4 @@
-"""TCOLD wordmark as SVG.
+"""TLOGS wordmark as SVG.
 
 The T is the THANES T, rebuilt as geometry from a photo of the THANES logo: a
 T whose left arm and stem top are cut by one 45-degree line (x = y + 89 in the
@@ -6,7 +6,7 @@ units below), the cut rounded where it meets the top edge and the stem. The
 right half of the bar is not cut, so the three pieces meet at one point.
 Units: bar height 100, cap height 385, measured off the photo (bar 53 px).
 
-COLD is Unbounded Bold (OFL), converted to outlines so the SVG needs no font.
+LOGS is Unbounded Bold (OFL), converted to outlines so the SVG needs no font.
 
 usage: python mockup/brand/logo.py        -> mockup/brand/*.svg
 """
@@ -22,6 +22,7 @@ PLEX = HERE.parent.parent / "mcold-spec/fonts"
 font_file = lambda w: HERE.parent / f"node_modules/@fontsource/unbounded/files/unbounded-latin-{w}-normal.woff2"
 
 CAP = 385.0
+WORD = "LOGS"                           # set after the THANES T
 def t_path():
     k = math.tan(math.radians(22.5))
     # left arm: top edge -> rounded into the 45-degree cut -> down to the bar's bottom at x=189
@@ -36,10 +37,10 @@ def t_path():
     return " ".join([arm, bar, stem]), 500.0
 
 def cold_paths(scale, x0, gap, weight):
-    """Outlines of C O L D, y down, cap height = CAP; returns (paths, right edge)."""
+    """Outlines of WORD, y down, cap height = CAP; returns (paths, right edge)."""
     f = TTFont(font_file(weight)); gs = f.getGlyphSet(); cmap = f.getBestCmap()
     out, x = [], x0
-    for ch in "COLD":
+    for ch in WORD:
         g = cmap[ord(ch)]; adv, lsb = f["hmtx"][g]
         bounds = gs[g]
         pen = SVGPathPen(gs)
@@ -65,7 +66,7 @@ def build(t_fill, cold_fill, name, defs="", weight=WEIGHT, out=HERE):
     (Path(out) / f"{name}.svg").write_text(svg)
     return w, CAP + 2 * pad
 
-FULL_NAME = "Thanes Cold-chain Online Logging Device"
+FULL_NAME = "Thanes Logistics Online Guard System"   # initials spell TLOGS
 
 def text_paths(fontfile, text, height, x, baseline, tracking=0.0):
     """Outlines of text set at the given cap height; returns [(char, path)], right edge."""
@@ -78,7 +79,7 @@ def text_paths(fontfile, text, height, x, baseline, tracking=0.0):
     return out, x - tracking * height
 
 def lockup(t_fill, cold_fill, initial_fill, rest_fill, name, defs="", out=HERE):
-    """Wordmark with the full name under it; the name's initials spell TCOLD."""
+    """Wordmark with the full name under it; the name's initials spell TLOGS."""
     tp, tw = t_path()
     f = TTFont(font_file(WEIGHT)); scale = CAP / f["OS/2"].sCapHeight; gap = 0.105 * CAP
     paths, right = cold_paths(scale, tw + gap, gap, WEIGHT)
@@ -102,9 +103,9 @@ def lockup(t_fill, cold_fill, initial_fill, rest_fill, name, defs="", out=HERE):
 if __name__ == "__main__":
     grad = ('<defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1">'
             '<stop offset="0" stop-color="#1aa5b5"/><stop offset="1" stop-color="#0e8391"/></linearGradient></defs>')
-    print(build("url(#tg)", "#0b3550", "TCOLD_logo", grad))          # on light backgrounds
-    print(build("#1aa5b5", "#ffffff", "TCOLD_logo_on_dark"))         # on dark backgrounds
-    print(build("#ffffff", "#ffffff", "TCOLD_logo_white"))
-    print(build("#0b3550", "#0b3550", "TCOLD_logo_navy"))
-    print(lockup("url(#tg)", "#0b3550", "#0e8391", "#5f707c", "TCOLD_lockup", grad))
-    print(lockup("#1aa5b5", "#ffffff", "#5ee0ec", "#cfe3ea", "TCOLD_lockup_on_dark"))
+    print(build("url(#tg)", "#0b3550", "TLOGS_logo", grad))          # on light backgrounds
+    print(build("#1aa5b5", "#ffffff", "TLOGS_logo_on_dark"))         # on dark backgrounds
+    print(build("#ffffff", "#ffffff", "TLOGS_logo_white"))
+    print(build("#0b3550", "#0b3550", "TLOGS_logo_navy"))
+    print(lockup("url(#tg)", "#0b3550", "#0e8391", "#5f707c", "TLOGS_lockup", grad))
+    print(lockup("#1aa5b5", "#ffffff", "#5ee0ec", "#cfe3ea", "TLOGS_lockup_on_dark"))

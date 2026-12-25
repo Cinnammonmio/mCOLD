@@ -133,9 +133,9 @@ export function leds(parent, pipes, colors = LED_COL) {
   });
 }
 
-// TCOLD wordmark printed above the screen (brand/TCOLD_logo.svg) with the THANES line under it
+// TLOGS wordmark printed above the screen (brand/TLOGS_logo.svg) with the THANES line under it
 export async function frontPrint(parent) {
-  const img = new Image(); img.src = 'brand/TCOLD_logo.svg'; await img.decode();
+  const img = new Image(); img.src = 'brand/TLOGS_logo.svg'; await img.decode();
   const c = document.createElement('canvas'); c.width = 1600; c.height = 480; const x = c.getContext('2d');
   const lw = 1180, lh = lw * img.height / img.width;
   x.drawImage(img, 800 - lw / 2, 205 - lh / 2, lw, lh);
@@ -212,7 +212,7 @@ export const DM = {
   pcb: () => new THREE.MeshStandardMaterial({color: 0x1d2326, roughness: .6}),
 };
 
-// TCOLD stands in a slot on its left edge (its USB-C port) with the screen facing -X:
+// TLOGS stands in a slot on its left edge (its USB-C port) with the screen facing -X:
 // device +X -> world +Y, device +Y -> world -Z, device +Z (front) -> world -X.
 // The port sits 20 mm below the device centre, so the centre is 20 mm on from the plug.
 export function seat(dev, slot) {
@@ -221,9 +221,9 @@ export function seat(dev, slot) {
   dev.position.set(DOCK.slotX[slot], DOCK.floorY + 43.5, DOCK.plugZ - 20);
 }
 
-// front print: the TCOLD DOCK Station logo (brand/dock_logo.py) on the navy front face (Z min)
+// front print: the TLOGS DOCK Station logo (brand/dock_logo.py) on the navy front face (Z min)
 async function dockPrint(parent) {
-  const img = new Image(); img.src = 'brand/TCOLD_DOCK_STATION_logo_on_dark.svg'; await img.decode();
+  const img = new Image(); img.src = 'brand/TLOGS_DOCK_STATION_logo_on_dark.svg'; await img.decode();
   const c = document.createElement('canvas'); c.width = 2400; c.height = Math.round(2400 * img.height / img.width); const x = c.getContext('2d');
   x.drawImage(img, 0, 0, c.width, c.height);
   const w = 66, h = w * c.height / c.width;
@@ -247,24 +247,6 @@ export async function dock(parent, {n = 6} = {}) {
 }
 
 // ---------- thermocouple ----------
-export function braidTexture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const x = c.getContext('2d');
-  x.fillStyle = '#8d959b'; x.fillRect(0, 0, 512, 256);
-  const n = 16, cw = 512 / n, ch = 256 / 8;
-  for (let i = 0; i < n; i++) for (let j = 0; j < 8; j++) {
-    const dir = (i + j) % 2, blue = j === i % 8 || j === (i + 4) % 8;
-    const g = x.createLinearGradient(i * cw, j * ch, (i + 1) * cw, (j + 1) * ch);
-    if (blue) { g.addColorStop(0, '#1f78c8'); g.addColorStop(.5, '#3aa0ec'); g.addColorStop(1, '#14609f'); }
-    else { g.addColorStop(0, '#c9d0d5'); g.addColorStop(.45, '#f6f8f9'); g.addColorStop(1, '#9aa3a9'); }
-    x.save(); x.translate(i * cw + cw / 2, j * ch + ch / 2); x.rotate(dir ? 0.5 : -0.5);
-    x.fillStyle = g; x.beginPath(); x.roundRect(-cw * .62, -ch * .34, cw * 1.24, ch * .68, ch * .3); x.fill();
-    x.strokeStyle = 'rgba(60,66,72,.55)'; x.lineWidth = 1.5;
-    for (let k = -2; k <= 2; k++) { x.beginPath(); x.moveTo(-cw * .55, k * ch * .12); x.lineTo(cw * .55, k * ch * .12); x.stroke(); }
-    x.restore();
-  }
-  const t = canvasTex(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
-}
-
 function engraving(fromTip) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 2048; const x = c.getContext('2d');
   x.fillStyle = '#d4d8db'; x.fillRect(0, 0, 1024, 2048);
@@ -275,30 +257,36 @@ function engraving(fromTip) {
   // otherwise collar -> tip, so the text can be upright whichever way the probe points
   x.save();
   if (fromTip) { x.translate(256, 250); x.rotate(Math.PI / 2); } else { x.translate(256, 2048 - 250); x.rotate(-Math.PI / 2); }
-  x.font = '700 118px Plex'; x.textBaseline = 'middle'; const txt = 'T/C K(S) 75309005 /08-26';
+  x.font = '700 118px Plex'; x.textBaseline = 'middle'; const txt = 'T/C K(S)';
   x.scale(Math.min(1, 1560 / x.measureText(txt).width), 1); x.fillStyle = '#2a2e32'; x.fillText(txt, 0, 0); x.restore();
   return canvasTex(c);
 }
 
-// Braided cable along curve, probe at its end lying along the end tangent (flattened to the floor)
-export function thermocouple(S, curve, {floorY, cr = 1.9, spin = 4.71, fromTip = false, contact = true} = {}) {
-  const bt = braidTexture(); bt.repeat.set(curve.getLength() / 5.0, 1);
-  const braid = new THREE.MeshPhysicalMaterial({map: bt, metalness: .75, roughness: .38, clearcoat: .2});
-  const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 900, cr, 24, false), braid); cable.castShadow = true; S.add(cable);
+// Silicone cable along curve, probe at its end lying along the end tangent (flattened to the floor).
+// Probe as photographed: plain stainless sheath, 5 mm across, ~42 mm long, flat tip with a rounded
+// edge, crimped onto the cable with two small notches; blue silicone cable a little thinner.
+export function thermocouple(S, curve, {floorY, cr = 2.1, spin = 4.71, fromTip = false, contact = true} = {}) {
+  const silicone = new THREE.MeshPhysicalMaterial({color: 0x1554c8, roughness: .55, clearcoat: .15, clearcoatRoughness: .6});
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 900, cr, 32, false), silicone); cable.castShadow = true; S.add(cable);
   const end = curve.getPoint(1), tan = curve.getTangent(1).setY(0).normalize();
   const steel = new THREE.MeshPhysicalMaterial({color: 0xd6dadd, metalness: 1, roughness: .24, clearcoat: .3});
   const probe = new THREE.Group(); S.add(probe);
-  const L = 34, sr = 2.45;
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, 5.5, 48), steel); collar.position.y = 2.75; probe.add(collar);
-  const slot = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, .6), new THREE.MeshStandardMaterial({color: 0x444a50, metalness: .6, roughness: .5})); slot.position.set(0, 3.2, 2.6); probe.add(slot);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(sr, 2.75, .8, 48), steel); neck.position.y = 5.9; probe.add(neck);
-  const sh = new THREE.Mesh(new THREE.CylinderGeometry(sr, sr, L, 64, 1, true), new THREE.MeshPhysicalMaterial({map: engraving(fromTip), metalness: 1, roughness: .26, clearcoat: .3}));
-  sh.position.y = 6.3 + L / 2; probe.add(sh);
-  const tip = new THREE.Mesh(new THREE.CylinderGeometry(.35, sr, 3.2, 64), steel); tip.position.y = 6.3 + L + 1.6; probe.add(tip);
+  const R = 2.5, L = 42;
+  // profile from the cable end (y 0) to the tip (y L): crimp band, then the sheath, rounded into a flat tip
+  const prof = [[2.15, 0], [2.3, .4], [2.3, 3.0], [2.45, 3.5], [R, 4.0], [R, L - .9]];
+  for (let k = 1; k <= 8; k++) { const a = k / 8 * Math.PI / 2; prof.push([R - .9 + .9 * Math.cos(a), L - .9 + .9 * Math.sin(a)]); }
+  prof.push([0, L]);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 72), steel); probe.add(body);
+  // laser marking on the straight part
+  const sh = new THREE.Mesh(new THREE.CylinderGeometry(R + .005, R + .005, L - 6, 72, 1, true), new THREE.MeshPhysicalMaterial({map: engraving(fromTip), metalness: 1, roughness: .26, clearcoat: .3}));
+  sh.position.y = 4.2 + (L - 6) / 2; probe.add(sh);
+  // the two crimp notches
+  const notch = new THREE.MeshStandardMaterial({color: 0x5a6168, metalness: .7, roughness: .45});
+  for (const a of [0, Math.PI]) { const n = new THREE.Mesh(new THREE.BoxGeometry(.9, 1.4, .4), notch); n.position.set(Math.sin(a) * 2.25, 1.7, Math.cos(a) * 2.25); n.rotation.y = a; probe.add(n); }
   probe.traverse(o => { if (o.isMesh) o.castShadow = true; });
   probe.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan); probe.rotateY(spin);
-  probe.position.copy(end).setY(floorY + 2.75);
-  const f = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, 3, 24), braid);
+  probe.position.copy(end).setY(floorY + R);
+  const f = new THREE.Mesh(new THREE.CylinderGeometry(cr, cr, 3, 32), silicone);
   f.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan); f.position.copy(end).addScaledVector(tan, -.5).setY(floorY + cr); S.add(f);
   if (contact) {
     // contact shadows for the thin parts (VSM blur washes them out)
