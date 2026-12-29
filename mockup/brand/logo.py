@@ -100,6 +100,14 @@ def lockup(t_fill, cold_fill, initial_fill, rest_fill, name, defs="", out=HERE):
     (Path(out) / f"{name}.svg").write_text(svg)
     return w, h
 
+def t_mark(fill, name, defs="", out=HERE, pad=12):
+    """The THANES T on its own, for icons and favicons."""
+    tp, tw = t_path()
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-pad} {-pad} {tw + 2 * pad:.0f} {CAP + 2 * pad:.0f}" '
+           f'width="{tw + 2 * pad:.0f}" height="{CAP + 2 * pad:.0f}">{defs}<path fill="{fill}" d="{tp}"/></svg>')
+    (Path(out) / f"{name}.svg").write_text(svg)
+    return tw + 2 * pad, CAP + 2 * pad
+
 if __name__ == "__main__":
     grad = ('<defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1">'
             '<stop offset="0" stop-color="#1aa5b5"/><stop offset="1" stop-color="#0e8391"/></linearGradient></defs>')
@@ -107,5 +115,10 @@ if __name__ == "__main__":
     print(build("#1aa5b5", "#ffffff", "TLOGS_logo_on_dark"))         # on dark backgrounds
     print(build("#ffffff", "#ffffff", "TLOGS_logo_white"))
     print(build("#0b3550", "#0b3550", "TLOGS_logo_navy"))
+    print(t_mark("url(#tg)", "TLOGS_T_mark", grad))
+    print(t_mark("#1aa5b5", "TLOGS_T_mark_teal"))
+    print(t_mark("#0b3550", "TLOGS_T_mark_navy"))
+    print(t_mark("#ffffff", "TLOGS_T_mark_white"))
+    print(t_mark("#000000", "TLOGS_T_mark_black"))
     print(lockup("url(#tg)", "#0b3550", "#0e8391", "#5f707c", "TLOGS_lockup", grad))
     print(lockup("#1aa5b5", "#ffffff", "#5ee0ec", "#cfe3ea", "TLOGS_lockup_on_dark"))

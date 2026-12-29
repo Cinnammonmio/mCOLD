@@ -21,6 +21,7 @@
 | `TLOGS_logo_on_dark.svg` | พื้นเข้ม (T teal, LOGS ขาว) |
 | `TLOGS_logo_white.svg` / `TLOGS_logo_navy.svg` | สีเดียว |
 | `TLOGS_lockup.svg` / `TLOGS_lockup_on_dark.svg` | โลโก้ + ชื่อเต็ม |
+| `TLOGS_T_mark*.svg` | ตัว T ของ THANES อย่างเดียว: ไล่สี teal, teal, navy, ขาว, ดำ |
 
 ## ภาพสไลด์สำเร็จ
 
